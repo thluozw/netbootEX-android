@@ -114,7 +114,8 @@ class PxeFileRepository @Inject constructor(@ApplicationContext private val cont
     }
 
     private companion object {
-        val BuiltIns = setOf("ipxe-arm64.efi", "ipxe-x86_64.efi", "undionly.kpxe")
+        // wimboot ships per firmware: pcbios is the 32-bit BIOS build, efi the x86_64 one.
+        val BuiltIns = setOf("ipxe-arm64.efi", "ipxe-x86_64.efi", "undionly.kpxe", "wimboot.pcbios", "wimboot.efi")
 
         // Reserved scripts come from configuration; allow deletion of older imported copies.
         val ScriptNames = setOf("autoexec.ipxe", "boot.ipxe")

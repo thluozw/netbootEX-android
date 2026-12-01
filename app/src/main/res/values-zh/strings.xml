@@ -257,4 +257,8 @@
     <string name="lan_password_not_saved">地址已保存，但密码无法保存在此设备上。</string>
     <string name="lan_import_started">已开始局域网导入</string>
     <string name="image_already_exists">镜像库中已有同一镜像</string>
+    <string name="network_boot">网络启动</string>
+    <string name="network_boot_prepared">已为 Windows 网络启动解出安装文件</string>
+    <string name="network_boot_started">PXE 已启动，镜像已加入启动菜单</string>
+    <string name="network_boot_not_ready">镜像尚未就绪</string>
 </resources>

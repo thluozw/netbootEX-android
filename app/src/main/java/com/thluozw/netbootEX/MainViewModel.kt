@@ -14,10 +14,12 @@ import com.thluozw.netbootEX.data.BootProfileEntity
 import com.thluozw.netbootEX.data.IsoArchitecture
 import com.thluozw.netbootEX.data.IsoLanguage
 import com.thluozw.netbootEX.data.IsoRepository
+import com.thluozw.netbootEX.data.IsoState
 import com.thluozw.netbootEX.data.IsoRequest
 import com.thluozw.netbootEX.data.PxeFileRepository
 import com.thluozw.netbootEX.data.isBootFileUsable
 import com.thluozw.netbootEX.data.SettingsRepository
+import com.thluozw.netbootEX.data.WimbootRepository
 import com.thluozw.netbootEX.data.WindowsVersion
 import com.thluozw.netbootEX.data.RuntimeEventEntity
 import com.thluozw.netbootEX.download.DownloadRepository
@@ -62,6 +64,7 @@ class MainViewModel @Inject constructor(
     private val settingsRepository: SettingsRepository,
     private val lanConnectionRepository: LanConnectionRepository,
     private val isoRepository: IsoRepository,
+    private val wimbootRepository: WimbootRepository,
     private val pxeFileRepository: PxeFileRepository,
     private val downloadRepository: DownloadRepository,
     private val runtimeRepository: RuntimeRepository,
@@ -241,6 +244,35 @@ class MainViewModel @Inject constructor(
         mutableMessages.emit("configuration_saved")
     }
 
+    /** Prepares an imported image for the PC menu and starts the server. */
+    fun networkBoot(assetId: String) = launch {
+        val asset = assets.value.firstOrNull { it.id == assetId } ?: error("asset_not_found")
+        require(asset.state == IsoState.Ready) { "asset_not_ready" }
+        if (database.bootProfileDao().find(DefaultProfileId) == null) {
+            // Network boot from the image page must not require a PXE visit first.
+            val adapter = interfaces().firstOrNull() ?: error("network_interface_changed")
+            database.bootProfileDao().upsert(
+                BootProfileEntity(
+                    id = DefaultProfileId,
+                    name = "Default",
+                    mode = BootMode.Proxy.wireValue,
+                    interfaceName = adapter.name,
+                    listenAddress = adapter.address,
+                    advertiseAddress = adapter.address,
+                    httpPort = DefaultHttpPort,
+                    bootFile = "",
+                    menuJson = context.assets.open("pxe/autoexec.ipxe").bufferedReader().use { it.readText() },
+                    dhcpPoolStart = "",
+                    dhcpPoolEnd = "",
+                    updatedAt = System.currentTimeMillis(),
+                ),
+            )
+        }
+        if (wimbootRepository.prepareIfWindows(assetId)) mutableMessages.emit("network_boot_prepared")
+        RuntimeService.startNetwork(context, DefaultProfileId)
+        mutableMessages.emit("network_boot_started")
+    }
+
     fun startNetwork(
         mode: BootMode,
         adapter: NetworkAdapter,
@@ -346,5 +378,6 @@ class MainViewModel @Inject constructor(
 
     private companion object {
         const val DefaultProfileId = "default"
+        const val DefaultHttpPort = 8080
     }
 }

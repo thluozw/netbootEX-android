@@ -600,6 +600,7 @@ private fun ImagesScreen(viewModel: MainViewModel, padding: PaddingValues, onOpe
                     }
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (asset.state == IsoState.Ready) CompactIconButton(Icons.Outlined.PlayArrow, stringResource(R.string.network_boot), { viewModel.networkBoot(asset.id) }, enabled = driverImport == null && !runtime.busy && !runtime.usbPreparing)
                     if (asset.state == IsoState.Ready) CompactIconButton(Icons.Outlined.Extension, stringResource(R.string.usb_drivers), { driverAssetId = asset.id }, enabled = !runtime.busy && !runtime.usbPreparing && !runtime.usbAttached && !runtime.usbRecoveryRequired)
                     if (asset.state == IsoState.Ready && runtime.activeIsoId != asset.id) CompactIconButton(Icons.Outlined.Usb, stringResource(R.string.attach_usb), { pendingAttach = asset.id }, enabled = driverImport == null && !runtime.usbUnsupported && !runtime.busy && !runtime.usbPreparing && !runtime.usbAttached && !runtime.usbRecoveryRequired)
                     if (runtime.activeIsoId == asset.id && runtime.usbAttached) CompactIconButton(Icons.Outlined.UsbOff, stringResource(R.string.detach_usb), viewModel::detachIso, enabled = !runtime.busy)
@@ -1582,6 +1583,9 @@ private fun messageResource(code: String): Int = when (code) {
     "lan_password_not_saved" -> R.string.lan_password_not_saved
     "lan_import_started" -> R.string.lan_import_started
     "image_already_exists" -> R.string.image_already_exists
+    "network_boot_prepared" -> R.string.network_boot_prepared
+    "network_boot_started" -> R.string.network_boot_started
+    "asset_not_ready" -> R.string.network_boot_not_ready
     else -> R.string.operation_failed
 }
 

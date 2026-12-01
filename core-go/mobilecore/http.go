@@ -25,6 +25,7 @@ func newHTTPServer(cfg config, sink *eventSink) *http.Server {
 	for _, name := range scriptNames {
 		mux.HandleFunc("/"+name, serveScript)
 	}
+	mux.HandleFunc(libraryPrefix, newLibraryHandler(cfg.LibraryRoot))
 	mux.HandleFunc("/", func(response http.ResponseWriter, request *http.Request) {
 		if request.Method != http.MethodGet && request.Method != http.MethodHead {
 			response.WriteHeader(http.StatusMethodNotAllowed)

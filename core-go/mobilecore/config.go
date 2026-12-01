@@ -33,6 +33,7 @@ type config struct {
 	AdvertiseIP  string     `json:"advertiseIp"`
 	Mode         string     `json:"mode"`
 	Root         string     `json:"root"`
+	LibraryRoot  string     `json:"libraryRoot"`
 	HTTPPort     int        `json:"httpPort"`
 	BootFile     string     `json:"bootFile"`
 	IPXEScript   string     `json:"ipxeScript"`
@@ -87,6 +88,20 @@ func parseConfig(raw string) (config, error) {
 		return cfg, errors.New("root must be a directory")
 	}
 	cfg.Root = absRoot
+	if cfg.LibraryRoot != "" {
+		absLibrary, err := filepath.Abs(cfg.LibraryRoot)
+		if err != nil {
+			return cfg, fmt.Errorf("resolve library root: %w", err)
+		}
+		libraryInfo, err := os.Stat(absLibrary)
+		if err != nil {
+			return cfg, fmt.Errorf("inspect library root: %w", err)
+		}
+		if !libraryInfo.IsDir() {
+			return cfg, errors.New("libraryRoot must be a directory")
+		}
+		cfg.LibraryRoot = absLibrary
+	}
 	if cfg.MaxTransfers == 0 {
 		cfg.MaxTransfers = 16
 	}

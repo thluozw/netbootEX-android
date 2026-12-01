@@ -29,6 +29,11 @@ import com.thluozw.netbootEX.data.IsoRepository
 import com.thluozw.netbootEX.data.IsoState
 import com.thluozw.netbootEX.data.UsbMediaRepository
 import com.thluozw.netbootEX.data.UsbPreparationStage
+import com.thluozw.netbootEX.data.WimbootRepository
+import com.thluozw.netbootEX.data.NativeMedia
+import com.thluozw.netbootEX.data.PxeMenu
+import com.thluozw.netbootEX.data.PxeMenuItem
+import android.os.ParcelFileDescriptor
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -101,6 +106,7 @@ class RuntimeRepository @Inject constructor(
     private val isoRepository: IsoRepository,
     private val usbMedia: UsbMediaRepository,
     private val drivers: DriverRepository,
+    private val wimboot: WimbootRepository,
 ) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -366,21 +372,23 @@ class RuntimeRepository @Inject constructor(
         database.runtimeEventDao().prune(System.currentTimeMillis() - EventRetentionMillis, MaxStoredEvents)
     }
 
-    private fun BootProfileEntity.toCoreConfig(mode: BootMode, root: File, adapter: NetworkAdapter): CoreConfig {
+    private suspend fun BootProfileEntity.toCoreConfig(mode: BootMode, root: File, adapter: NetworkAdapter): CoreConfig {
         val pool = if (mode == BootMode.Dhcp) DhcpPoolAllocator.allocate(
             requestedStart = dhcpPoolStart,
             requestedEnd = dhcpPoolEnd,
             serverAddress = advertiseAddress,
             subnetMask = adapter.subnetMask,
         ) else null
+        val libraryRoot = File(context.filesDir, "iso").apply { mkdirs() }
         return CoreConfig(
             listenIp = listenAddress,
             advertiseIp = advertiseAddress,
             mode = mode.wireValue,
             root = root.canonicalPath,
+            libraryRoot = libraryRoot.canonicalPath,
             httpPort = httpPort,
             bootFile = bootFile,
-            ipxeScript = menuJson.takeIf { it.startsWith("#!ipxe") }.orEmpty(),
+            ipxeScript = buildMenu(libraryRoot),
             maxTransfers = 16,
             dhcp = DhcpConfig(
                 poolStart = pool?.start.orEmpty(),
@@ -391,6 +399,30 @@ class RuntimeRepository @Inject constructor(
                 leaseSeconds = DefaultLeaseSeconds,
             ),
         )
+    }
+
+    /**
+     * The PC menu lists every ready image: ISO9660 media boot with sanboot, Windows media boot
+     * through wimboot once their setup files have been extracted into the PXE root.
+     */
+    private suspend fun BootProfileEntity.buildMenu(libraryRoot: File): String {
+        val images = database.isoDao().readyAssets()
+        val items = images.mapIndexed { index, asset ->
+            val archive = File(libraryRoot, "${asset.id}.iso")
+            val windows = archive.isFile && runCatching {
+                ParcelFileDescriptor.open(archive, ParcelFileDescriptor.MODE_READ_ONLY).use { NativeMedia.isWindows(it.fd) }
+            }.getOrDefault(false)
+            PxeMenuItem(
+                label = "image${index + 1}",
+                displayName = asset.fileName,
+                windows = windows,
+                archive = archive.name,
+                wimbootId = asset.id,
+                ready = !windows || wimboot.isPrepared(asset.id),
+            )
+        }
+        val server = "http://$advertiseAddress:$httpPort"
+        return PxeMenu.build(server, items, menuJson)
     }
 
     companion object {
@@ -427,6 +459,7 @@ private data class CoreConfig(
     val advertiseIp: String,
     val mode: String,
     val root: String,
+    val libraryRoot: String,
     val httpPort: Int,
     val bootFile: String,
     val ipxeScript: String,

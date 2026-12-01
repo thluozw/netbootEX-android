@@ -417,6 +417,56 @@ extern "C" JNIEXPORT void JNICALL Java_com_thluozw_netbootEX_data_NativeMedia_bu
     env->ReleaseStringUTFChars(directory, path);
 }
 
+// Copies named files out of a UDF image into the app's PXE root. Windows 11 media carry no
+// usable ISO9660 bridge, so wimboot's inputs (bootmgr, BCD, boot.sdi, boot.wim) are read here
+// with the same libudfread path the USB media builder already uses.
+extern "C" JNIEXPORT jboolean JNICALL Java_com_thluozw_netbootEX_data_NativeMedia_extractFiles(JNIEnv* env, jobject, jint input, jstring destination, jobjectArray paths) {
+    const char* directory = env->GetStringUTFChars(destination, nullptr);
+    if (!directory) return JNI_FALSE;
+    try {
+        auto udf = openUdf(input);
+        require(udf != nullptr, "media_invalid_iso");
+        std::string root(directory);
+        require(!root.empty() && root.front() == '/', "media_write_failed");
+        std::vector<uint8_t> buffer(BufferSize);
+        const auto count = env->GetArrayLength(paths);
+        for (jsize i = 0; i < count; ++i) {
+            auto element = static_cast<jstring>(env->GetObjectArrayElement(paths, i));
+            const char* text = env->GetStringUTFChars(element, nullptr);
+            require(text != nullptr, "media_memory_failed");
+            std::string relative(text);
+            env->ReleaseStringUTFChars(element, text);
+            env->DeleteLocalRef(element);
+            require(!relative.empty() && relative.front() != '/' &&
+                relative.find("..") == std::string::npos &&
+                relative.find_first_of("\\:") == std::string::npos, "media_invalid_iso");
+            UdfFile file(udfread_file_open(udf.get(), ("/"+relative).c_str()), udfread_file_close);
+            require(file != nullptr, "media_read_failed");
+            auto size = udfread_file_size(file.get());
+            require(size >= 0, "media_read_failed");
+            std::string target = root + "/" + relative;
+            int output = open(target.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+            require(output >= 0, "media_write_failed");
+            Fd out(output);
+            uint64_t done = 0;
+            while (done < static_cast<uint64_t>(size)) {
+                auto n = udfread_file_read(file.get(), buffer.data(),
+                    std::min<uint64_t>(buffer.size(), static_cast<uint64_t>(size) - done));
+                require(n > 0, "media_read_failed");
+                require(transfer(output, buffer.data(), n, done, true), "media_write_failed");
+                done += static_cast<uint64_t>(n);
+            }
+            require(fsync(output) == 0, "media_write_failed");
+        }
+        env->ReleaseStringUTFChars(destination, directory);
+        return JNI_TRUE;
+    } catch (const std::exception& e) {
+        env->ReleaseStringUTFChars(destination, directory);
+        fail(env, e.what());
+        return JNI_FALSE;
+    }
+}
+
 #ifdef NETBOOT_MEDIA_TESTING
 // Debug-only threshold injection exercises real WIM splitting without multi-GB CI fixtures.
 extern "C" JNIEXPORT void JNICALL Java_com_thluozw_netbootEX_data_NativeMediaTest_buildWithSmallLimit(JNIEnv* env, jobject, jint input, jint output, jstring directory, jobject callback) {
