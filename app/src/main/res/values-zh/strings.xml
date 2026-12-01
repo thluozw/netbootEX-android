@@ -16,7 +16,7 @@
     <string name="discard_changes">放弃修改？</string>
     <string name="discard_changes_detail">脚本还有未应用的修改。</string>
     <string name="remote_file_changed">远端镜像已变化。请取消并删除临时文件，然后重新下载。</string>
-    <string name="app_name">系统启动助手</string>
+    <string name="app_name">Net Boot EX</string>
     <string name="home">首页</string>
     <string name="images">镜像</string>
     <string name="pxe">PXE</string>

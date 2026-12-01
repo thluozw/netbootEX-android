@@ -1,6 +1,6 @@
 -keep class go.** { *; }
--keep class com.sky22333.netboot.core.** { *; }
--keep class com.sky22333.netboot.root.RootBrokerMain {
+-keep class com.thluozw.netbootEX.core.** { *; }
+-keep class com.thluozw.netbootEX.root.RootBrokerMain {
     public static void main(java.lang.String[]);
 }
 -dontwarn org.jetbrains.annotations.**
@@ -18,6 +18,6 @@
 -dontwarn com.jcraft.jsch.**
 -dontwarn org.apache.commons.net.**
 -dontwarn javax.naming.**
--keepclassmembers class * implements com.sky22333.netboot.data.MediaProgress {
+-keepclassmembers class * implements com.thluozw.netbootEX.data.MediaProgress {
     public boolean onProgress(int, long, long);
 }

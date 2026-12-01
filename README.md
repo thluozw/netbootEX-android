@@ -52,7 +52,7 @@ sanboot https://example.com/firpe.iso
 sanboot --drive 0x80 https://example.com/openwrt-combined.img
 ```
 
-5：更多用法请参考ipxe文档，本项目里提供的ipxe固件来自我的另一个仓库[netboot](https://github.com/sky22333/netboot/blob/main/.github/workflows/build-boot.yml)，可复现构建或自行修改。
+5：更多用法请参考ipxe文档，本项目里提供的ipxe固件来自我的另一个仓库[netboot](https://github.com/thluozw/netbootEX/blob/main/.github/workflows/build-boot.yml)，可复现构建或自行修改。
 
 ## 预览
 

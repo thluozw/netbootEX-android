@@ -359,7 +359,7 @@ extern "C" DRESULT disk_ioctl(BYTE drive, BYTE command, void* value) {
         default: return RES_PARERR;
     }
 }
-extern "C" JNIEXPORT jstring JNICALL Java_com_sky22333_netboot_data_NativeMedia_volumeLabel(JNIEnv* env, jobject, jint input) {
+extern "C" JNIEXPORT jstring JNICALL Java_com_thluozw_netbootEX_data_NativeMedia_volumeLabel(JNIEnv* env, jobject, jint input) {
     try {
         regular(input);
         // ECMA-119: primary volume identifier is bytes 41–72 (one-based).
@@ -379,7 +379,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_sky22333_netboot_data_NativeMedia_
     } catch (const std::exception& e) { fail(env, e.what()); return nullptr; }
 }
 
-extern "C" JNIEXPORT jboolean JNICALL Java_com_sky22333_netboot_data_NativeMedia_isWindows(JNIEnv* env, jobject, jint input) {
+extern "C" JNIEXPORT jboolean JNICALL Java_com_thluozw_netbootEX_data_NativeMedia_isWindows(JNIEnv* env, jobject, jint input) {
     try {
         auto udf = openUdf(input);
         require(udf != nullptr, "media_udf_unreadable");
@@ -388,7 +388,7 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_sky22333_netboot_data_NativeMedia
         return windows(entries);
     } catch (const std::exception& e) { fail(env, e.what()); return false; }
 }
-extern "C" JNIEXPORT void JNICALL Java_com_sky22333_netboot_data_NativeMedia_buildWindows(JNIEnv* env, jobject, jint input, jint output, jstring directory, jobject callback, jobjectArray names, jlongArray sizes) {
+extern "C" JNIEXPORT void JNICALL Java_com_thluozw_netbootEX_data_NativeMedia_buildWindows(JNIEnv* env, jobject, jint input, jint output, jstring directory, jobject callback, jobjectArray names, jlongArray sizes) {
     const char* path = env->GetStringUTFChars(directory, nullptr);
     if (!path) return;
     try {
@@ -419,7 +419,7 @@ extern "C" JNIEXPORT void JNICALL Java_com_sky22333_netboot_data_NativeMedia_bui
 
 #ifdef NETBOOT_MEDIA_TESTING
 // Debug-only threshold injection exercises real WIM splitting without multi-GB CI fixtures.
-extern "C" JNIEXPORT void JNICALL Java_com_sky22333_netboot_data_NativeMediaTest_buildWithSmallLimit(JNIEnv* env, jobject, jint input, jint output, jstring directory, jobject callback) {
+extern "C" JNIEXPORT void JNICALL Java_com_thluozw_netbootEX_data_NativeMediaTest_buildWithSmallLimit(JNIEnv* env, jobject, jint input, jint output, jstring directory, jobject callback) {
     const char* path = env->GetStringUTFChars(directory, nullptr);
     if (!path) return;
     try {

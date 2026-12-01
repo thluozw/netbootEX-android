@@ -27,7 +27,7 @@ PXE 数据流：`选择接口与模式 → 配置启动文件和脚本 → 启�
 
 | 状态 | 本项目 |
 | --- | --- |
-| **Root 管理器已授权本应用**（授权列表允许 `com.sky22333.netboot` 使用 `su`） | 使用通用 `su`，具体管理器兼容性需实测 |
+| **Root 管理器已授权本应用**（授权列表允许 `com.thluozw.netbootEX` 使用 `su`） | 使用通用 `su`，具体管理器兼容性需实测 |
 
 应用启动时自动检测现有 Root 和 USB 配置。权限不可用时提示授予本应用 Root 权限，
 **不尝试安装或修补 KernelSU**。
@@ -95,7 +95,7 @@ Gradle 仅包含 `:app`；`core-go` 是独立 Go 模块，`buildSrc` 提供构�
 **禁止**新增 `core`/`common`/`utils`/`domain`/`base` 这类无业务所有权的抽象模块。
 
 ```text
-app/src/main/java/com/sky22333/netboot/
+app/src/main/java/com/thluozw/netbootEX/
   MainActivity.kt     单 Activity + Compose，四个一级页面 + 脚本编辑器
   MainViewModel.kt
   PxeFormState.kt     接口、地址池与脚本的编辑状态
@@ -104,7 +104,7 @@ app/src/main/java/com/sky22333/netboot/
   root/              Root Broker、configfs 白名单、USB 控制
   runtime/           会话编排、前台服务与 DHCP 地址池
 app/src/main/cpp/    media.cpp、CMakeLists.txt、dependencies.cmake
-app/schemas/com.sky22333.netboot.data.AppDatabase/1.json
+app/schemas/com.thluozw.netbootEX.data.AppDatabase/1.json
 core-go/mobilecore/  Go 核心与 gomobile 导出（DHCP/TFTP/HTTP/事件/路径校验）
 buildSrc/           Go AAR 构建与 ABI 校验任务
 gradle/libs.versions.toml

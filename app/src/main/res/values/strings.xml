@@ -16,7 +16,7 @@
     <string name="discard_changes">Discard changes?</string>
     <string name="discard_changes_detail">Your script has unsaved changes.</string>
     <string name="remote_file_changed">The remote image changed. Cancel and delete the partial download, then download it again.</string>
-    <string name="app_name">NetBoot</string>
+    <string name="app_name">Net Boot EX</string>
     <string name="home">Home</string>
     <string name="images">Images</string>
     <string name="pxe">PXE</string>

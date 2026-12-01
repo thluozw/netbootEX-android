@@ -42,12 +42,12 @@ fun gomobileTargetFor(abi: String): String = when (abi) {
 }
 
 android {
-    namespace = "com.sky22333.netboot"
+    namespace = "com.thluozw.netbootEX"
     compileSdk = 37
     ndkVersion = pinnedNdkVersion
 
     defaultConfig {
-        applicationId = "com.sky22333.netboot"
+        applicationId = "com.thluozw.netbootEX"
         minSdk = 26
         targetSdk = 37
         versionCode = 1
@@ -174,7 +174,7 @@ val buildGoAar = tasks.register<BuildGoAarTask>("buildGoAar") {
     )
     targetAbis.set(netbootAbis.joinToString(",") { gomobileTargetFor(it) })
     androidApiLevel.set(26)
-    javaPackage.set("com.sky22333.netboot.core")
+    javaPackage.set("com.thluozw.netbootEX.core")
     goPackage.set("./mobilecore")
 }
 
