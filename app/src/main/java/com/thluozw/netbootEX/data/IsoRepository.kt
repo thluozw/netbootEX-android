@@ -197,11 +197,23 @@ class IsoRepository @Inject constructor(
         try {
             report(0, expectedSize)
             var retried = false
+            var parallelDone = false
             if (ranges != null && expectedSize > 0 && connections > 1) {
-                copyParallel(temporaryFile, expectedSize, connections.coerceAtMost(MaxConnections), coroutine, ranges) { bytes, total ->
-                    report(bytes, total)
+                parallelDone = try {
+                    copyParallel(temporaryFile, expectedSize, connections.coerceAtMost(MaxConnections), coroutine, ranges) { bytes, total ->
+                        report(bytes, total)
+                    }
+                    true
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: IOException) {
+                    // Some servers refuse concurrent sessions or handles; one stream always works.
+                    Files.deleteIfExists(temporaryFile.toPath())
+                    report(0, expectedSize)
+                    false
                 }
-            } else while (true) {
+            }
+            if (!parallelDone) while (true) {
                 try {
                     copy(open(), temporaryFile, expectedSize, coroutine) { bytes, total -> report(bytes, total) }
                     break
