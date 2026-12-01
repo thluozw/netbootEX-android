@@ -217,6 +217,7 @@ private fun MainShell(viewModel: MainViewModel) {
     val adapters by viewModel.networkAdapters.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.RESUMED)
     LaunchedEffect(profiles, adapters) { pxeForm = pxeForm.reconcile(profiles.firstOrNull(), adapters) }
     var editingScript by rememberSaveable { mutableStateOf(false) }
+    var lanImportOpen by rememberSaveable { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val titles = listOf(R.string.home, R.string.images, R.string.pxe, R.string.settings)
     val icons = listOf(Icons.Outlined.Home, Icons.Outlined.Image, Icons.Outlined.Lan, Icons.Outlined.Settings)
@@ -234,6 +235,10 @@ private fun MainShell(viewModel: MainViewModel) {
     }
     if (editingScript) {
         ScriptEditorScreen(pxeForm.script, { pxeForm = pxeForm.copy(script = it) }, { editingScript = false })
+        return
+    }
+    if (lanImportOpen) {
+        LanImportScreen(viewModel, onClose = { lanImportOpen = false; viewModel.clearLanBrowse() })
         return
     }
     Scaffold(
@@ -262,7 +267,7 @@ private fun MainShell(viewModel: MainViewModel) {
                 ) { page ->
                     when (page) {
                         0 -> HomeScreen(viewModel, padding, onNavigate = { selected = it })
-                        1 -> ImagesScreen(viewModel, padding)
+                        1 -> ImagesScreen(viewModel, padding, onOpenLanImport = { lanImportOpen = true })
                         2 -> PxeScreen(viewModel, padding, pxeForm, adapters, { pxeForm = it }, { editingScript = true })
                         else -> SettingsScreen(viewModel, padding)
                     }
@@ -458,7 +463,7 @@ private fun DashboardAction(icon: ImageVector, title: String, summary: String, m
 }
 
 @Composable
-private fun ImagesScreen(viewModel: MainViewModel, padding: PaddingValues) {
+private fun ImagesScreen(viewModel: MainViewModel, padding: PaddingValues, onOpenLanImport: () -> Unit) {
     val assets by viewModel.assets.collectAsStateWithLifecycle()
     val downloads by viewModel.downloads.collectAsStateWithLifecycle()
     val runtime by viewModel.runtime.collectAsStateWithLifecycle()
@@ -485,7 +490,6 @@ private fun ImagesScreen(viewModel: MainViewModel, padding: PaddingValues) {
     var pendingCancel by remember { mutableStateOf<String?>(null) }
     var detailAssetId by rememberSaveable { mutableStateOf<String?>(null) }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(viewModel::importIso) }
-    var lanDialogOpen by rememberSaveable { mutableStateOf(false) }
     LazyColumn(
         Modifier.fillMaxSize().padding(padding),
         contentPadding = PaddingValues(16.dp),
@@ -511,7 +515,7 @@ private fun ImagesScreen(viewModel: MainViewModel, padding: PaddingValues) {
             }
         }
         item {
-            CompactCard(Modifier.fillMaxWidth(), onClick = { lanDialogOpen = true }) {
+            CompactCard(Modifier.fillMaxWidth(), onClick = onOpenLanImport) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Outlined.Lan, null, Modifier.size(24.dp), tint = MiuixTheme.colorScheme.primary)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -578,7 +582,7 @@ private fun ImagesScreen(viewModel: MainViewModel, padding: PaddingValues) {
                 }
                 if (asset.source.startsWith("lan:") && asset.state == IsoState.Failed) {
                     Text(stringResource(R.string.lan_import_failed_detail), fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                    CompactIconButton(Icons.Outlined.Refresh, stringResource(R.string.import_again), { lanDialogOpen = true })
+                    CompactIconButton(Icons.Outlined.Refresh, stringResource(R.string.import_again), onOpenLanImport)
                 }
                 if (runtime.activeIsoId == asset.id && runtime.usbPreparing) {
                     PreparationProgress(runtime)
@@ -700,17 +704,27 @@ private fun ImagesScreen(viewModel: MainViewModel, padding: PaddingValues) {
             CompactButton({ pendingDelete?.let(viewModel::deleteIso); pendingDelete = null }, Modifier.weight(1f), destructive = true) { Text(stringResource(R.string.delete)) }
         }
     }
-    OverlayDialog(
-        show = lanDialogOpen,
-        title = stringResource(R.string.import_lan),
-        onDismissRequest = { lanDialogOpen = false; viewModel.clearLanBrowse() },
-    ) {
-        LanImportPanel(viewModel) { lanDialogOpen = false; viewModel.clearLanBrowse() }
+}
+
+@Composable
+private fun LanImportScreen(viewModel: MainViewModel, onClose: () -> Unit) {
+    BackHandler(onBack = onClose)
+    Scaffold(
+        topBar = {
+            SmallTopAppBar(
+                title = stringResource(R.string.import_lan),
+                navigationIcon = {
+                    CompactIconButton(Icons.Outlined.Close, stringResource(R.string.cancel), onClose)
+                },
+            )
+        },
+    ) { padding ->
+        LanImportPanel(viewModel, onClose, Modifier.padding(padding))
     }
 }
 
 @Composable
-private fun LanImportPanel(viewModel: MainViewModel, onStarted: () -> Unit) {
+private fun LanImportPanel(viewModel: MainViewModel, onStarted: () -> Unit, modifier: Modifier = Modifier) {
     val connections by viewModel.lanConnections.collectAsStateWithLifecycle()
     val browse by viewModel.lanBrowse.collectAsStateWithLifecycle()
     var protocol by rememberSaveable { mutableStateOf(LanProtocol.Smb) }
@@ -759,9 +773,11 @@ private fun LanImportPanel(viewModel: MainViewModel, onStarted: () -> Unit) {
     }
 
     Column(
-        Modifier
-            .heightIn(max = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() * 0.62f })
-            .verticalScroll(rememberScrollState()),
+        modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .imePadding()
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (connections.isNotEmpty()) {
@@ -779,7 +795,7 @@ private fun LanImportPanel(viewModel: MainViewModel, onStarted: () -> Unit) {
             }
         }
         Text(stringResource(R.string.lan_protocol), fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-        ActionRow {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             LanProtocol.entries.forEach { item ->
                 CompactButton({ protocol = item; formError = null }, Modifier.weight(1f).semantics { selected = protocol == item }) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
