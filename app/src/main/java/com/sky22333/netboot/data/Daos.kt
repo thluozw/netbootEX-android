@@ -12,7 +12,7 @@ interface IsoDao {
     @Query("SELECT * FROM iso_assets")
     suspend fun all(): List<IsoAssetEntity>
 
-    @Query("SELECT * FROM iso_assets WHERE source = 'import' AND state IN ('importing', 'verifying')")
+    @Query("SELECT * FROM iso_assets WHERE state IN ('importing', 'verifying') AND (source = 'import' OR source LIKE 'lan:%')")
     suspend fun interruptedImports(): List<IsoAssetEntity>
 
     @Query("SELECT * FROM iso_assets ORDER BY createdAt DESC")

@@ -215,6 +215,16 @@ dependencies {
     implementation(libs.coroutines.android)
     implementation(libs.serialization.json)
     implementation(libs.okhttp)
+
+    // LAN import sources: SMB2/3, SFTP and plain FTP.
+    implementation(libs.jcifs.ng) {
+        // Android has no servlet container; the servlet classes only serve jcifs' HTTP gateway.
+        exclude(group = "javax.servlet", module = "javax.servlet-api")
+    }
+    implementation(libs.jsch)
+    implementation(libs.commons.net)
+    implementation(libs.slf4j.nop)
+
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
 

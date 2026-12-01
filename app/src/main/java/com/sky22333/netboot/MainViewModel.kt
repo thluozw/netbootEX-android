@@ -22,6 +22,14 @@ import com.sky22333.netboot.data.WindowsVersion
 import com.sky22333.netboot.data.RuntimeEventEntity
 import com.sky22333.netboot.download.DownloadRepository
 import com.sky22333.netboot.download.DownloadService
+import com.sky22333.netboot.lan.LanBrowseState
+import com.sky22333.netboot.lan.LanConnectionRepository
+import com.sky22333.netboot.lan.LanImportService
+import com.sky22333.netboot.lan.LanSourceException
+import com.sky22333.netboot.lan.LanSources
+import com.sky22333.netboot.lan.LanTarget
+import com.sky22333.netboot.lan.RemoteEntry
+import com.sky22333.netboot.lan.SavedLanConnection
 import com.sky22333.netboot.runtime.DhcpPoolAllocator
 import com.sky22333.netboot.runtime.NetworkAdapter
 import com.sky22333.netboot.runtime.RuntimeRepository
@@ -36,6 +44,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -51,6 +60,7 @@ class MainViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val database: AppDatabase,
     private val settingsRepository: SettingsRepository,
+    private val lanConnectionRepository: LanConnectionRepository,
     private val isoRepository: IsoRepository,
     private val pxeFileRepository: PxeFileRepository,
     private val downloadRepository: DownloadRepository,
@@ -74,6 +84,10 @@ class MainViewModel @Inject constructor(
     val driverImport = mutableDriverImport.asStateFlow()
     private var driverJob: Job? = null
     private val imports = ConcurrentHashMap<String, Job>()
+    val lanConnections = lanConnectionRepository.connections.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    private val mutableLanBrowse = MutableStateFlow(LanBrowseState())
+    val lanBrowse = mutableLanBrowse.asStateFlow()
+    private var lanBrowseJob: Job? = null
     private val mutableMessages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val messages = mutableMessages.asSharedFlow()
 
@@ -105,7 +119,57 @@ class MainViewModel @Inject constructor(
         }
     }
 
-    fun cancelImport(id: String) { imports[id]?.cancel() }
+    fun cancelImport(id: String) {
+        val job = imports[id]
+        if (job != null) job.cancel() else LanImportService.cancel(context, id)
+    }
+
+    fun saveLanConnection(target: LanTarget, label: String, keepPassword: Boolean) = launch {
+        val saved = lanConnectionRepository.save(target, label, keepPassword)
+        val lostPassword = keepPassword && saved.sealedPassword.isEmpty()
+        mutableMessages.emit(if (lostPassword) "lan_password_not_saved" else "lan_connection_saved")
+    }
+
+    fun deleteLanConnection(id: String) = launch {
+        lanConnectionRepository.delete(id)
+        mutableMessages.emit("lan_connection_deleted")
+    }
+
+    fun lanPassword(connection: SavedLanConnection): String = lanConnectionRepository.password(connection)
+
+    /** Browse one directory; results land in [lanBrowse] and are dropped when the address changes. */
+    fun browseLan(target: LanTarget, directory: String) {
+        lanBrowseJob?.cancel()
+        mutableLanBrowse.value = LanBrowseState(target = target, directory = directory, loading = true)
+        lanBrowseJob = viewModelScope.launch {
+            val listing = withContext(Dispatchers.IO) {
+                runCatching { LanSources.connect(target).use { it.list(directory) } }
+            }
+            val current = mutableLanBrowse.value
+            if (current.target != target || current.directory != directory) return@launch
+            mutableLanBrowse.value = listing.fold(
+                onSuccess = { entries: List<RemoteEntry> -> current.copy(entries = entries, loading = false, errorCode = null) },
+                onFailure = { error: Throwable -> current.copy(entries = emptyList(), loading = false, errorCode = lanErrorCode(error)) },
+            )
+        }
+    }
+
+    fun clearLanBrowse() {
+        lanBrowseJob?.cancel()
+        lanBrowseJob = null
+        mutableLanBrowse.value = LanBrowseState()
+    }
+
+    fun startLanImport(target: LanTarget, remotePath: String) = launch {
+        LanImportService.start(context, target, remotePath, UUID.randomUUID().toString())
+        mutableMessages.emit("lan_import_started")
+    }
+
+    private fun lanErrorCode(error: Throwable): String = when (error) {
+        is LanSourceException -> error.code
+        is IllegalArgumentException -> error.message ?: "lan_invalid_address"
+        else -> "lan_io_failed"
+    }
 
     fun changeDrivers(id: String, uri: Uri?) {
         if (driverJob?.isActive == true) return

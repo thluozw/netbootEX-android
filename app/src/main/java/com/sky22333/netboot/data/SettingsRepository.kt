@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -42,8 +43,16 @@ class SettingsRepository @Inject constructor(
         store.edit { it[DownloadConnections] = connections }
     }
 
+    /** Saved LAN connections are a light preference; the LAN layer owns the JSON shape. */
+    val lanConnectionsJson: Flow<String> = store.data.map { it[LanConnections] ?: "" }
+
+    suspend fun setLanConnectionsJson(value: String) {
+        store.edit { it[LanConnections] = value }
+    }
+
     private companion object {
         val ThemeMode = intPreferencesKey("theme_mode")
         val DownloadConnections = intPreferencesKey("download_connections")
+        val LanConnections = stringPreferencesKey("lan_connections")
     }
 }

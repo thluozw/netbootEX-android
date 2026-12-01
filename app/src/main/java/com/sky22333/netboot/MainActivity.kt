@@ -5,6 +5,11 @@ import android.content.Intent
 import android.provider.Settings
 import androidx.core.net.toUri
 import androidx.compose.ui.platform.LocalContext
+import com.sky22333.netboot.lan.LanAddress
+import com.sky22333.netboot.lan.LanPath
+import com.sky22333.netboot.lan.LanProtocol
+import com.sky22333.netboot.lan.LanTarget
+import com.sky22333.netboot.lan.SavedLanConnection
 import com.sky22333.netboot.runtime.hasLocalNetworkPermission
 import android.app.Activity
 import android.graphics.drawable.ColorDrawable
@@ -480,6 +485,7 @@ private fun ImagesScreen(viewModel: MainViewModel, padding: PaddingValues) {
     var pendingCancel by remember { mutableStateOf<String?>(null) }
     var detailAssetId by rememberSaveable { mutableStateOf<String?>(null) }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(viewModel::importIso) }
+    var lanDialogOpen by rememberSaveable { mutableStateOf(false) }
     LazyColumn(
         Modifier.fillMaxSize().padding(padding),
         contentPadding = PaddingValues(16.dp),
@@ -502,6 +508,17 @@ private fun ImagesScreen(viewModel: MainViewModel, padding: PaddingValues) {
             ActionRow {
                 CompactButton({ viewModel.download(version, language, architecture) }, Modifier.weight(1f), enabled = !downloadCreationBusy) { Text(stringResource(if (downloadCreationBusy) R.string.resolving_link else R.string.download_official)) }
                 CompactButton({ importLauncher.launch(arrayOf("application/x-iso9660-image", "application/octet-stream")) }, Modifier.weight(1f)) { Text(stringResource(R.string.import_iso)) }
+            }
+        }
+        item {
+            CompactCard(Modifier.fillMaxWidth(), onClick = { lanDialogOpen = true }) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.Lan, null, Modifier.size(24.dp), tint = MiuixTheme.colorScheme.primary)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(stringResource(R.string.import_lan), fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text(stringResource(R.string.import_lan_summary), fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                    }
+                }
             }
         }
         if (downloads.isNotEmpty()) item { SectionTitle(stringResource(R.string.download_tasks)) }
@@ -558,6 +575,10 @@ private fun ImagesScreen(viewModel: MainViewModel, padding: PaddingValues) {
                 if (asset.source == "import" && asset.state == IsoState.Failed) {
                     Text(stringResource(R.string.import_retry_detail), fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                     CompactIconButton(Icons.Outlined.FolderOpen, stringResource(R.string.import_again), { importLauncher.launch(arrayOf("application/x-iso9660-image", "application/octet-stream")) })
+                }
+                if (asset.source.startsWith("lan:") && asset.state == IsoState.Failed) {
+                    Text(stringResource(R.string.lan_import_failed_detail), fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                    CompactIconButton(Icons.Outlined.Refresh, stringResource(R.string.import_again), { lanDialogOpen = true })
                 }
                 if (runtime.activeIsoId == asset.id && runtime.usbPreparing) {
                     PreparationProgress(runtime)
@@ -679,7 +700,189 @@ private fun ImagesScreen(viewModel: MainViewModel, padding: PaddingValues) {
             CompactButton({ pendingDelete?.let(viewModel::deleteIso); pendingDelete = null }, Modifier.weight(1f), destructive = true) { Text(stringResource(R.string.delete)) }
         }
     }
+    OverlayDialog(
+        show = lanDialogOpen,
+        title = stringResource(R.string.import_lan),
+        onDismissRequest = { lanDialogOpen = false; viewModel.clearLanBrowse() },
+    ) {
+        LanImportPanel(viewModel) { lanDialogOpen = false; viewModel.clearLanBrowse() }
+    }
 }
+
+@Composable
+private fun LanImportPanel(viewModel: MainViewModel, onStarted: () -> Unit) {
+    val connections by viewModel.lanConnections.collectAsStateWithLifecycle()
+    val browse by viewModel.lanBrowse.collectAsStateWithLifecycle()
+    var protocol by rememberSaveable { mutableStateOf(LanProtocol.Smb) }
+    var host by rememberSaveable { mutableStateOf("") }
+    var port by rememberSaveable { mutableStateOf("") }
+    var path by rememberSaveable { mutableStateOf("") }
+    var username by rememberSaveable { mutableStateOf("") }
+    var password by rememberSaveable { mutableStateOf("") }
+    var saveAddress by rememberSaveable { mutableStateOf(true) }
+    var savePassword by rememberSaveable { mutableStateOf(false) }
+    var manualPath by rememberSaveable { mutableStateOf("") }
+    var formError by remember { mutableStateOf<String?>(null) }
+
+    fun resolveTarget(): LanTarget? = try {
+        LanAddress.build(protocol, host, port, path, username, password).also { formError = null }
+    } catch (error: IllegalArgumentException) {
+        formError = error.message ?: LanAddress.InvalidAddress
+        null
+    }
+
+    fun rememberAddress(target: LanTarget) {
+        if (saveAddress) viewModel.saveLanConnection(target, "", savePassword)
+    }
+
+    fun startImport(target: LanTarget, remotePath: String) {
+        if (!remotePath.endsWith(".iso", ignoreCase = true)) {
+            formError = "not_iso"
+            return
+        }
+        rememberAddress(target)
+        viewModel.startLanImport(target, remotePath)
+        onStarted()
+    }
+
+    fun applySaved(entry: SavedLanConnection) {
+        protocol = LanProtocol.fromWireValue(entry.protocol) ?: LanProtocol.Smb
+        host = entry.host
+        port = entry.port.toString()
+        path = entry.path
+        username = entry.username
+        password = viewModel.lanPassword(entry)
+        saveAddress = true
+        savePassword = entry.hasPassword
+        formError = null
+        viewModel.browseLan(entry.target.copy(password = password), entry.path)
+    }
+
+    Column(
+        Modifier
+            .heightIn(max = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() * 0.62f })
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (connections.isNotEmpty()) {
+            Text(stringResource(R.string.lan_saved_connections), fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+            connections.forEach { entry ->
+                CompactCard(Modifier.fillMaxWidth(), insideMargin = PaddingValues(12.dp), onClick = { applySaved(entry) }) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(entry.label, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            Text(entry.address, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                        }
+                        CompactIconButton(Icons.Outlined.Delete, stringResource(R.string.delete), { viewModel.deleteLanConnection(entry.id) })
+                    }
+                }
+            }
+        }
+        Text(stringResource(R.string.lan_protocol), fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+        ActionRow {
+            LanProtocol.entries.forEach { item ->
+                CompactButton({ protocol = item; formError = null }, Modifier.weight(1f).semantics { selected = protocol == item }) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(18.dp)) { if (protocol == item) Icon(Icons.Outlined.Check, null, Modifier.size(18.dp)) }
+                        Text(item.scheme.uppercase(), Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+        TextField(host, { host = it; formError = null }, Modifier.fillMaxWidth(), label = stringResource(R.string.lan_host), singleLine = true)
+        TextField(port, { port = it.filter(Char::isDigit).take(5); formError = null }, Modifier.fillMaxWidth(), label = stringResource(R.string.lan_port), singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+        TextField(path, { path = it; formError = null }, Modifier.fillMaxWidth(), label = stringResource(R.string.lan_path), singleLine = true)
+        TextField(username, { username = it; formError = null }, Modifier.fillMaxWidth(), label = stringResource(R.string.lan_username), singleLine = true)
+        TextField(password, { password = it; formError = null }, Modifier.fillMaxWidth(), label = stringResource(R.string.lan_password), singleLine = true)
+        LanToggleRow(stringResource(R.string.lan_save_connection), saveAddress) { saveAddress = it }
+        LanToggleRow(stringResource(R.string.lan_save_password), savePassword) { savePassword = it }
+        CompactButton(onClick = { resolveTarget()?.let { rememberAddress(it); viewModel.browseLan(it, it.path) } }, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.lan_browse))
+        }
+        (formError ?: browse.errorCode)?.let { HintCard(lanErrorText(it), error = true) }
+        val target = browse.target
+        if (target != null) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(target.protocol.scheme.uppercase() + " · " + target.host + ":" + target.port, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                if (browse.loading) Text(stringResource(R.string.lan_browsing), fontSize = 12.sp)
+            }
+            Text(browse.directory.ifEmpty { "/" }, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+            if (!browse.loading && browse.errorCode == null) {
+                val parent = LanPath.parent(target.protocol, browse.directory)
+                if (parent != null) {
+                    CompactCard(Modifier.fillMaxWidth(), insideMargin = PaddingValues(12.dp), onClick = { viewModel.browseLan(target, parent) }) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Outlined.FolderOpen, null, Modifier.size(20.dp))
+                            Text(stringResource(R.string.lan_parent_directory), fontSize = 14.sp)
+                        }
+                    }
+                }
+                if (browse.entries.isEmpty()) {
+                    Text(stringResource(R.string.lan_empty_directory), fontSize = 13.sp)
+                }
+                browse.entries.forEach { entry ->
+                    val entryPath = LanPath.child(browse.directory, entry.name)
+                    val selectable = entry.isDirectory || entry.isImage
+                    CompactCard(
+                        Modifier.fillMaxWidth(),
+                        insideMargin = PaddingValues(12.dp),
+                        onClick = if (!selectable) null else ({ if (entry.isDirectory) viewModel.browseLan(target, entryPath) else startImport(target, entryPath) }),
+                    ) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(
+                                if (entry.isDirectory) Icons.Outlined.FolderOpen else Icons.Outlined.SaveAlt,
+                                null,
+                                Modifier.size(20.dp),
+                                tint = if (selectable) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                            Text(entry.name, Modifier.weight(1f), fontSize = 14.sp)
+                            if (!entry.isDirectory) {
+                                Text(formatBytes(entry.size.coerceAtLeast(0)), fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                            }
+                        }
+                    }
+                }
+            }
+            Text(stringResource(R.string.lan_select_file), fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+            TextField(manualPath, { manualPath = it; formError = null }, Modifier.fillMaxWidth(), label = stringResource(R.string.lan_manual_path), singleLine = true)
+            if (manualPath.isNotBlank()) {
+                CompactButton(onClick = { startImport(target, LanPath.normalize(target.protocol, manualPath)) }, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.lan_import_action))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LanToggleRow(label: String, checked: Boolean, onToggle: (Boolean) -> Unit) {
+    CompactCard(
+        Modifier.fillMaxWidth().semantics { selected = checked },
+        insideMargin = PaddingValues(12.dp),
+        onClick = { onToggle(!checked) },
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.size(20.dp)) { if (checked) Icon(Icons.Outlined.Check, null, Modifier.size(20.dp)) }
+            Text(label, Modifier.weight(1f), fontSize = 14.sp)
+        }
+    }
+}
+
+@Composable
+private fun lanErrorText(code: String): String = stringResource(
+    when (code) {
+        "lan_invalid_address" -> R.string.lan_invalid_address
+        "lan_share_required" -> R.string.lan_share_required
+        "lan_auth_failed" -> R.string.lan_auth_failed
+        "lan_connect_failed" -> R.string.lan_connect_failed
+        "lan_not_found" -> R.string.lan_not_found
+        "not_iso" -> R.string.lan_only_iso
+        "insufficient_storage" -> R.string.insufficient_storage
+        "empty_source" -> R.string.empty_source
+        "size_mismatch" -> R.string.download_integrity_failed
+        else -> R.string.lan_io_failed
+    },
+)
 
 @Composable
 private fun ImageDetailField(label: String, value: String, monospace: Boolean = false) {
@@ -1341,6 +1544,10 @@ private fun messageResource(code: String): Int = when (code) {
     "logs_cleared" -> R.string.logs_cleared
     "log_export_failed" -> R.string.log_export_failed
     "usb_restore_failed" -> R.string.runtime_error_usb_restore
+    "lan_connection_saved" -> R.string.lan_connection_saved
+    "lan_connection_deleted" -> R.string.lan_connection_deleted
+    "lan_password_not_saved" -> R.string.lan_password_not_saved
+    "lan_import_started" -> R.string.lan_import_started
     else -> R.string.operation_failed
 }
 

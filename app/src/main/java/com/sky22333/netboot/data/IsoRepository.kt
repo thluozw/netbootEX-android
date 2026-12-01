@@ -2,19 +2,26 @@ package com.sky22333.netboot.data
 
 import android.content.Context
 import android.net.Uri
-import android.provider.OpenableColumns
-import android.os.storage.StorageManager
 import android.os.ParcelFileDescriptor
+import android.os.storage.StorageManager
+import android.provider.OpenableColumns
+import com.sky22333.netboot.lan.LanPath
+import com.sky22333.netboot.lan.LanSourceException
+import com.sky22333.netboot.lan.LanSources
+import com.sky22333.netboot.lan.LanTarget
+import com.sky22333.netboot.lan.RemoteSource
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
+import java.io.InputStream
 import java.security.MessageDigest
 import java.util.UUID
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -72,30 +79,86 @@ class IsoRepository @Inject constructor(
     }
 
     suspend fun import(uri: Uri, onCreated: (String) -> Unit = {}): String = withContext(Dispatchers.IO) {
+        val metadata = queryMetadata(uri)
+        transfer(
+            id = UUID.randomUUID().toString(),
+            fileName = metadata.name.substringAfterLast('/').substringAfterLast('\\'),
+            expectedSize = metadata.size,
+            product = LocalProduct,
+            source = "import",
+            onCreated = onCreated,
+            open = { context.contentResolver.openInputStream(uri) ?: throw IOException("source_unavailable") },
+            reconnect = null,
+        )
+    }
+
+    /**
+     * Streams a remote image into the same private ISO slot as a SAF import.
+     * [LanTarget.path] is the address the user picked; [remotePath] is the file inside it.
+     */
+    suspend fun importFromLan(
+        target: LanTarget,
+        remotePath: String,
+        id: String = UUID.randomUUID().toString(),
+        onCreated: (String) -> Unit = {},
+    ): String = withContext(Dispatchers.IO) {
+        val fileName = LanPath.name(remotePath)
+        require(fileName.endsWith(".iso", ignoreCase = true)) { "not_iso" }
+        var source: RemoteSource? = null
+        try {
+            source = LanSources.connect(target)
+            val expectedSize = runCatching { source.size(remotePath) }.getOrDefault(-1L)
+            transfer(
+                id = id,
+                fileName = fileName,
+                expectedSize = expectedSize,
+                product = LanProduct,
+                source = target.source,
+                onCreated = onCreated,
+                open = { (source ?: throw LanSourceException(IoFailed)).open(remotePath) },
+                // One reconnect+restart per import: LAN transports drop idle sockets far more often than SAF does.
+                reconnect = {
+                    runCatching { source?.close() }
+                    source = LanSources.connect(target)
+                },
+            )
+        } finally {
+            runCatching { source?.close() }
+        }
+    }
+
+    private suspend fun transfer(
+        id: String,
+        fileName: String,
+        expectedSize: Long,
+        product: String,
+        source: String,
+        onCreated: (String) -> Unit,
+        open: suspend () -> InputStream,
+        reconnect: (suspend () -> Unit)?,
+    ): String {
         recoverInterruptedImports()
         isoDirectory.mkdirs()
-        val metadata = queryMetadata(uri)
-        if (metadata.size == 0L) throw IllegalArgumentException("empty_source")
-        if (metadata.size > 0) require(availableBytes() > metadata.size) { "insufficient_storage" }
-        val id = UUID.randomUUID().toString()
-        val fileName = metadata.name.substringAfterLast('/').substringAfterLast('\\')
+        require(expectedSize != 0L) { "empty_source" }
+        if (expectedSize > 0) require(availableBytes() > expectedSize) { "insufficient_storage" }
         val finalFile = File(isoDirectory, "$id.iso")
         val temporaryFile = File(isoDirectory, "$id.iso.importing")
-        val asset = IsoAssetEntity(
-            id = id,
-            product = "Local ISO",
-            edition = "",
-            language = "",
-            architecture = "",
-            source = "import",
-            fileName = fileName,
-            filePath = finalFile.absolutePath,
-            fileSize = metadata.size.coerceAtLeast(0),
-            sha256 = "",
-            createdAt = System.currentTimeMillis(),
-            state = IsoState.Importing,
+        dao.upsert(
+            IsoAssetEntity(
+                id = id,
+                product = product,
+                edition = "",
+                language = "",
+                architecture = "",
+                source = source,
+                fileName = fileName,
+                filePath = finalFile.absolutePath,
+                fileSize = expectedSize.coerceAtLeast(0),
+                sha256 = "",
+                createdAt = System.currentTimeMillis(),
+                state = IsoState.Importing,
+            ),
         )
-        dao.upsert(asset)
         onCreated(id)
         val coroutine = currentCoroutineContext()
         var lastProgress = 0L
@@ -112,24 +175,23 @@ class IsoRepository @Inject constructor(
             }
         }
         try {
-            report(0, metadata.size)
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                temporaryFile.outputStream().use { output ->
-                    val buffer = ByteArray(BufferSize)
-                    var copied = 0L
-                    while (true) {
-                        coroutine.ensureActive()
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        output.write(buffer, 0, count)
-                        copied += count
-                        report(copied, metadata.size)
-                    }
-                    output.fd.sync()
+            report(0, expectedSize)
+            var retried = false
+            while (true) {
+                try {
+                    copy(open(), temporaryFile, expectedSize, coroutine) { bytes, total -> report(bytes, total) }
+                    break
+                } catch (error: IOException) {
+                    // Validation failures happen after this loop; anything here is a transport or storage fault.
+                    if (retried || reconnect == null) throw error
+                    retried = true
+                    Files.deleteIfExists(temporaryFile.toPath())
+                    reconnect.invoke()
+                    report(0, expectedSize)
                 }
-            } ?: throw IOException("source_unavailable")
+            }
             if (temporaryFile.length() == 0L) throw IOException("empty_source")
-            if (metadata.size > 0 && temporaryFile.length() != metadata.size) {
+            if (expectedSize > 0 && temporaryFile.length() != expectedSize) {
                 throw IOException("size_mismatch")
             }
             UsbMediaLayout.requireIso(temporaryFile)
@@ -141,7 +203,7 @@ class IsoRepository @Inject constructor(
                 Files.move(temporaryFile.toPath(), finalFile.toPath(), StandardCopyOption.ATOMIC_MOVE)
                 dao.complete(id, IsoState.Ready, finalFile.length(), sha256)
             }
-            id
+            return id
         } catch (cancelled: CancellationException) {
             discardIncomplete()
             throw cancelled
@@ -153,6 +215,30 @@ class IsoRepository @Inject constructor(
             throw error
         } finally {
             mutableImportProgress.update { it - id }
+        }
+    }
+
+    private suspend fun copy(
+        input: InputStream,
+        target: File,
+        total: Long,
+        coroutine: CoroutineContext,
+        report: (Long, Long) -> Unit,
+    ) {
+        input.use { stream ->
+            target.outputStream().use { output ->
+                val buffer = ByteArray(BufferSize)
+                var copied = 0L
+                while (true) {
+                    coroutine.ensureActive()
+                    val count = stream.read(buffer)
+                    if (count < 0) break
+                    output.write(buffer, 0, count)
+                    copied += count
+                    report(copied, total)
+                }
+                output.fd.sync()
+            }
         }
     }
 
@@ -227,6 +313,9 @@ class IsoRepository @Inject constructor(
 
     companion object {
         private const val BufferSize = 256 * 1024
+        private const val LocalProduct = "Local ISO"
+        private const val LanProduct = "LAN ISO"
+        private const val IoFailed = "lan_io_failed"
 
         fun sha256(file: File, checkCancelled: () -> Unit = {}, progress: (Long, Long) -> Unit = { _, _ -> }): String {
             val digest = MessageDigest.getInstance("SHA-256")

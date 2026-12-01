@@ -38,6 +38,10 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
         <service
+            android:name=".lan.LanImportService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <service
             android:name=".runtime.RuntimeService"
             android:exported="false"
             android:foregroundServiceType="specialUse">
