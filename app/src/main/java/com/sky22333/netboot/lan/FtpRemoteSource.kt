@@ -59,6 +59,57 @@ internal class FtpRemoteSource(private val target: LanTarget) : RemoteSource {
         }
     }
 
+    override fun openRange(path: String, offset: Long): InputStream {
+        val local = connectClient()
+        try {
+            // REST offset: the server streams from the requested byte for this connection only.
+            local.setRestartOffset(offset)
+            val stream = local.retrieveFileStream(LanPath.normalize(LanProtocol.Ftp, path))
+                ?: throw LanSourceException(NotFound)
+            return RangeStream(stream, local)
+        } catch (error: LanSourceException) {
+            runCatching { local.disconnect() }
+            throw error
+        } catch (error: IOException) {
+            runCatching { local.disconnect() }
+            throw LanSourceException(IoFailed, error)
+        }
+    }
+
+    /** Each range reader owns a control connection so REST offsets cannot collide. */
+    private class RangeStream(
+        private val delegate: InputStream,
+        private val rangeClient: FTPClient,
+    ) : java.io.FilterInputStream(delegate) {
+        override fun close() {
+            runCatching { delegate.close() }
+            runCatching { rangeClient.completePendingCommand() }
+            runCatching { rangeClient.logout() }
+            runCatching { rangeClient.disconnect() }
+        }
+    }
+
+    private fun connectClient(): FTPClient {
+        val fresh = FTPClient()
+        try {
+            fresh.connectTimeout = ConnectTimeoutMillis
+            fresh.defaultTimeout = ResponseTimeoutMillis
+            fresh.connect(target.host, target.port)
+            if (!FTPReply.isPositiveCompletion(fresh.replyCode)) throw LanSourceException(ConnectFailed)
+            val user = target.username.ifBlank { "anonymous" }
+            if (!fresh.login(user, target.password)) throw LanSourceException(AuthFailed)
+            fresh.enterLocalPassiveMode()
+            if (!fresh.setFileType(FTP.BINARY_FILE_TYPE)) throw LanSourceException(IoFailed)
+            return fresh
+        } catch (error: LanSourceException) {
+            runCatching { fresh.disconnect() }
+            throw error
+        } catch (error: IOException) {
+            runCatching { fresh.disconnect() }
+            throw LanSourceException(ConnectFailed, error)
+        }
+    }
+
     private fun client(): FTPClient {
         if (connected) return client
         try {

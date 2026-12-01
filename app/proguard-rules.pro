@@ -5,16 +5,19 @@
 }
 -dontwarn org.jetbrains.annotations.**
 
-# LAN import sources load protocol implementations reflectively and through slf4j's binder.
--keep class jcifs.smb.** { *; }
+# LAN import sources: smbj (SMB2/3), JSch (SFTP) and commons-net (FTP) reach into providers
+# and reflection-based helpers, so keep their public surface intact for release builds.
+-keep class com.hierynomus.** { *; }
+-keep class net.engio.mbassy.** { *; }
 -keep class com.jcraft.jsch.** { *; }
 -keep class org.apache.commons.net.** { *; }
 -keep class org.slf4j.** { *; }
--dontwarn jcifs.**
--dontwarn javax.servlet.**
+-dontwarn com.hierynomus.**
 -dontwarn org.bouncycastle.**
+-dontwarn net.engio.mbassy.**
 -dontwarn com.jcraft.jsch.**
 -dontwarn org.apache.commons.net.**
+-dontwarn javax.naming.**
 -keepclassmembers class * implements com.sky22333.netboot.data.MediaProgress {
     public boolean onProgress(int, long, long);
 }

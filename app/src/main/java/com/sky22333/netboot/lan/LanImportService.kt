@@ -15,6 +15,7 @@ import androidx.core.app.ServiceCompat
 import com.sky22333.netboot.MainActivity
 import com.sky22333.netboot.R
 import com.sky22333.netboot.data.IsoRepository
+import com.sky22333.netboot.data.SettingsRepository
 import dagger.hilt.android.AndroidEntryPoint
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
@@ -25,6 +26,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -33,6 +35,7 @@ import kotlinx.coroutines.sync.withLock
 @AndroidEntryPoint
 class LanImportService : Service() {
     @Inject lateinit var isoRepository: IsoRepository
+    @Inject lateinit var settingsRepository: SettingsRepository
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val commands = Mutex()
@@ -102,13 +105,15 @@ class LanImportService : Service() {
                 }
             }
             try {
-                isoRepository.importFromLan(target, remotePath, importId)
+                val connections = settingsRepository.settings.first().downloadConnections
+                isoRepository.importFromLan(target, remotePath, importId, connections)
                 terminalNotification(importId, success = true)
             } catch (_: CancellationException) {
                 notificationManager.cancel(importId.notificationId())
-            } catch (_: Exception) {
+            } catch (error: Exception) {
                 // The repository already persisted the Failed state for this asset.
-                terminalNotification(importId, success = false)
+                val duplicate = error is IllegalArgumentException && error.message == "image_already_exists"
+                terminalNotification(importId, success = false, duplicate = duplicate)
             } finally {
                 progressJob.cancel()
             }
@@ -164,12 +169,17 @@ class LanImportService : Service() {
             .build()
     }
 
-    private fun terminalNotification(importId: String, success: Boolean) {
+    private fun terminalNotification(importId: String, success: Boolean, duplicate: Boolean = false) {
+        val title = when {
+            success -> R.string.import_complete
+            duplicate -> R.string.image_already_exists
+            else -> R.string.lan_import_failed
+        }
         notificationManager.notify(
             importId.notificationId(),
             NotificationCompat.Builder(this, ChannelId)
                 .setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle(getString(if (success) R.string.import_complete else R.string.lan_import_failed))
+                .setContentTitle(getString(title))
                 .setAutoCancel(true)
                 .setContentIntent(mainPendingIntent())
                 .build(),

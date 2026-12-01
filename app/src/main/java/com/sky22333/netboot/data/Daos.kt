@@ -21,6 +21,12 @@ interface IsoDao {
     @Query("SELECT * FROM iso_assets WHERE id = :id")
     suspend fun find(id: String): IsoAssetEntity?
 
+    @Query("SELECT * FROM iso_assets WHERE fileName = :fileName AND fileSize = :size AND state = 'ready' LIMIT 1")
+    suspend fun readyByNameAndSize(fileName: String, size: Long): IsoAssetEntity?
+
+    @Query("SELECT * FROM iso_assets WHERE sha256 = :sha AND state = 'ready' LIMIT 1")
+    suspend fun readyBySha(sha: String): IsoAssetEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(asset: IsoAssetEntity)
 

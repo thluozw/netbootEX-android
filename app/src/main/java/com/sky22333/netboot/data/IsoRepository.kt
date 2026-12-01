@@ -17,8 +17,13 @@ import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
 import java.util.UUID
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.CoroutineContext
@@ -30,6 +35,9 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.Flow
@@ -100,6 +108,7 @@ class IsoRepository @Inject constructor(
         target: LanTarget,
         remotePath: String,
         id: String = UUID.randomUUID().toString(),
+        connections: Int = 4,
         onCreated: (String) -> Unit = {},
     ): String = withContext(Dispatchers.IO) {
         val fileName = LanPath.name(remotePath)
@@ -121,6 +130,11 @@ class IsoRepository @Inject constructor(
                     runCatching { source?.close() }
                     source = LanSources.connect(target)
                 },
+                // A fresh source per segment: single-request round trips are latency bound.
+                ranges = { offset ->
+                    LanSources.connect(target).use { ranged -> ranged.openRange(remotePath, offset) }
+                },
+                connections = connections,
             )
         } finally {
             runCatching { source?.close() }
@@ -136,11 +150,17 @@ class IsoRepository @Inject constructor(
         onCreated: (String) -> Unit,
         open: suspend () -> InputStream,
         reconnect: (suspend () -> Unit)?,
+        ranges: (suspend (Long) -> InputStream)? = null,
+        connections: Int = 1,
     ): String {
         recoverInterruptedImports()
         isoDirectory.mkdirs()
         require(expectedSize != 0L) { "empty_source" }
         if (expectedSize > 0) require(availableBytes() > expectedSize) { "insufficient_storage" }
+        // Importing the same file twice must not produce a second copy.
+        if (expectedSize > 0 && dao.readyByNameAndSize(fileName, expectedSize) != null) {
+            throw IllegalArgumentException("image_already_exists")
+        }
         val finalFile = File(isoDirectory, "$id.iso")
         val temporaryFile = File(isoDirectory, "$id.iso.importing")
         dao.upsert(
@@ -177,7 +197,11 @@ class IsoRepository @Inject constructor(
         try {
             report(0, expectedSize)
             var retried = false
-            while (true) {
+            if (ranges != null && expectedSize > 0 && connections > 1) {
+                copyParallel(temporaryFile, expectedSize, connections.coerceAtMost(MaxConnections), coroutine, ranges) { bytes, total ->
+                    report(bytes, total)
+                }
+            } else while (true) {
                 try {
                     copy(open(), temporaryFile, expectedSize, coroutine) { bytes, total -> report(bytes, total) }
                     break
@@ -197,6 +221,15 @@ class IsoRepository @Inject constructor(
             UsbMediaLayout.requireIso(temporaryFile)
             report(0, temporaryFile.length(), true)
             val sha256 = sha256(temporaryFile, { coroutine.ensureActive() }) { bytes, total -> report(bytes, total, true) }
+            // Same bytes under a different name still counts as the same image.
+            val sameImage = dao.readyBySha(sha256)
+            if (sameImage != null && sameImage.id != id) {
+                withContext(NonCancellable) {
+                    Files.deleteIfExists(temporaryFile.toPath())
+                    dao.deleteIfIdle(id)
+                }
+                throw IllegalArgumentException("image_already_exists")
+            }
             coroutine.ensureActive()
             // Finish the DB commit after publication; startup reconciles process death.
             withContext(NonCancellable) {
@@ -216,6 +249,60 @@ class IsoRepository @Inject constructor(
         } finally {
             mutableImportProgress.update { it - id }
         }
+    }
+
+    /**
+     * Segmented copy for LAN sources. One connection per segment is what turns 6 MiB/s into
+     * tens of MiB/s: each request is a round trip, so only parallel streams fill the link.
+     */
+    private suspend fun copyParallel(
+        target: File,
+        total: Long,
+        connections: Int,
+        coroutine: CoroutineContext,
+        openRange: suspend (Long) -> InputStream,
+        report: (Long, Long) -> Unit,
+    ) = coroutineScope {
+        RandomAccessFile(target, "rw").use { it.setLength(total) }
+        val chunk = total / connections
+        val progress = AtomicLong(0)
+        (0 until connections).map { index ->
+            launch(Dispatchers.IO) {
+                val start = index * chunk
+                val end = if (index == connections - 1) total else start + chunk
+                var attempt = 0
+                var written = 0L
+                while (true) {
+                    try {
+                        FileChannel.open(target.toPath(), StandardOpenOption.WRITE).use { channel ->
+                            openRange(start).use { input ->
+                                val buffer = ByteArray(BufferSize)
+                                var position = start
+                                while (position < end) {
+                                    coroutine.ensureActive()
+                                    val want = minOf(buffer.size.toLong(), end - position).toInt()
+                                    val read = input.read(buffer, 0, want)
+                                    if (read < 0) throw IOException("source_unavailable")
+                                    var consumed = 0
+                                    while (consumed < read) {
+                                        consumed += channel.write(ByteBuffer.wrap(buffer, consumed, read - consumed), position + consumed)
+                                    }
+                                    position += read
+                                    written += read
+                                    report(progress.addAndGet(read.toLong()), total)
+                                }
+                            }
+                        }
+                        return@launch
+                    } catch (error: IOException) {
+                        // One reconnect per segment; rewind this segment's byte accounting.
+                        if (attempt++ >= 1) throw error
+                        progress.addAndGet(-written)
+                        written = 0L
+                    }
+                }
+            }
+        }.joinAll()
     }
 
     private suspend fun copy(
@@ -313,6 +400,7 @@ class IsoRepository @Inject constructor(
 
     companion object {
         private const val BufferSize = 256 * 1024
+        private const val MaxConnections = 8
         private const val LocalProduct = "Local ISO"
         private const val LanProduct = "LAN ISO"
         private const val IoFailed = "lan_io_failed"

@@ -49,6 +49,12 @@ interface RemoteSource : Closeable {
 
     /** Opens [path] at offset 0 for a single streaming pass. */
     fun open(path: String): InputStream
+
+    /**
+     * Opens [path] starting at [offset]. Each call must build its own connection so callers can
+     * run several range readers in parallel; single-request round trips are latency bound.
+     */
+    fun openRange(path: String, offset: Long): InputStream
 }
 
 object LanSources {

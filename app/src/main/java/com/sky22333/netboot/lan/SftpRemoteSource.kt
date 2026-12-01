@@ -59,10 +59,44 @@ internal class SftpRemoteSource(private val target: LanTarget) : RemoteSource {
         transferStream = null
     }
 
-    private fun channel(): ChannelSftp {
-        channel?.let { if (it.isConnected) return it }
+    override fun openRange(path: String, offset: Long): InputStream {
+        val localSession = connectSession()
+        val opened = try {
+            (localSession.openChannel("sftp") as ChannelSftp).apply { connect(ConnectTimeoutMillis) }
+        } catch (error: JSchException) {
+            localSession.disconnect()
+            throw LanSourceException(IoFailed, error)
+        }
+        val stream = try {
+            opened.get(LanPath.normalize(LanProtocol.Sftp, path), null, offset)
+        } catch (error: SftpException) {
+            opened.disconnect()
+            localSession.disconnect()
+            throw LanSourceException(if (error.id == ChannelSftp.SSH_FX_NO_SUCH_FILE) NotFound else IoFailed, error)
+        } catch (error: JSchException) {
+            opened.disconnect()
+            localSession.disconnect()
+            throw LanSourceException(IoFailed, error)
+        }
+        return RangeStream(stream, opened, localSession)
+    }
+
+    /** One session per range reader: each stream carries its own connection. */
+    private class RangeStream(
+        private val delegate: InputStream,
+        private val rangeChannel: ChannelSftp,
+        private val rangeSession: Session,
+    ) : java.io.FilterInputStream(delegate) {
+        override fun close() {
+            runCatching { delegate.close() }
+            runCatching { rangeChannel.disconnect() }
+            runCatching { rangeSession.disconnect() }
+        }
+    }
+
+    private fun connectSession(): Session {
         if (target.username.isBlank()) throw LanSourceException(LanAddress.InvalidAddress)
-        val created = try {
+        return try {
             jsch.getSession(target.username, target.host, target.port).apply {
                 setPassword(target.password)
                 // Android has no known-hosts store; the user typed this LAN address explicitly.
@@ -74,6 +108,11 @@ internal class SftpRemoteSource(private val target: LanTarget) : RemoteSource {
         } catch (error: JSchException) {
             throw LanSourceException(classify(error), error)
         }
+    }
+
+    private fun channel(): ChannelSftp {
+        channel?.let { if (it.isConnected) return it }
+        val created = connectSession()
         session = created
         val opened = try {
             created.openChannel("sftp") as ChannelSftp

@@ -708,6 +708,7 @@ private fun ImagesScreen(viewModel: MainViewModel, padding: PaddingValues, onOpe
 
 @Composable
 private fun LanImportScreen(viewModel: MainViewModel, onClose: () -> Unit) {
+    var browseRequest by remember { mutableIntStateOf(0) }
     BackHandler(onBack = onClose)
     Scaffold(
         topBar = {
@@ -716,15 +717,19 @@ private fun LanImportScreen(viewModel: MainViewModel, onClose: () -> Unit) {
                 navigationIcon = {
                     CompactIconButton(Icons.Outlined.Close, stringResource(R.string.cancel), onClose)
                 },
+                actions = {
+                    // Reachable while the keyboard is open: the form itself scrolls away under the IME.
+                    CompactButton({ browseRequest++ }) { Text(stringResource(R.string.lan_browse)) }
+                },
             )
         },
     ) { padding ->
-        LanImportPanel(viewModel, onClose, Modifier.padding(padding))
+        LanImportPanel(viewModel, onClose, browseRequest, Modifier.padding(padding))
     }
 }
 
 @Composable
-private fun LanImportPanel(viewModel: MainViewModel, onStarted: () -> Unit, modifier: Modifier = Modifier) {
+private fun LanImportPanel(viewModel: MainViewModel, onStarted: () -> Unit, browseRequest: Int, modifier: Modifier = Modifier) {
     val connections by viewModel.lanConnections.collectAsStateWithLifecycle()
     val browse by viewModel.lanBrowse.collectAsStateWithLifecycle()
     var protocol by rememberSaveable { mutableStateOf(LanProtocol.Smb) }
@@ -747,6 +752,17 @@ private fun LanImportPanel(viewModel: MainViewModel, onStarted: () -> Unit, modi
 
     fun rememberAddress(target: LanTarget) {
         if (saveAddress) viewModel.saveLanConnection(target, "", savePassword)
+    }
+
+    fun connect() {
+        resolveTarget()?.let { target ->
+            rememberAddress(target)
+            viewModel.browseLan(target, target.path)
+        }
+    }
+
+    LaunchedEffect(browseRequest) {
+        if (browseRequest > 0) connect()
     }
 
     fun startImport(target: LanTarget, remotePath: String) {
@@ -812,7 +828,7 @@ private fun LanImportPanel(viewModel: MainViewModel, onStarted: () -> Unit, modi
         TextField(password, { password = it; formError = null }, Modifier.fillMaxWidth(), label = stringResource(R.string.lan_password), singleLine = true)
         LanToggleRow(stringResource(R.string.lan_save_connection), saveAddress) { saveAddress = it }
         LanToggleRow(stringResource(R.string.lan_save_password), savePassword) { savePassword = it }
-        CompactButton(onClick = { resolveTarget()?.let { rememberAddress(it); viewModel.browseLan(it, it.path) } }, modifier = Modifier.fillMaxWidth()) {
+        CompactButton(onClick = ::connect, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.lan_browse))
         }
         (formError ?: browse.errorCode)?.let { HintCard(lanErrorText(it), error = true) }
@@ -893,6 +909,7 @@ private fun lanErrorText(code: String): String = stringResource(
         "lan_connect_failed" -> R.string.lan_connect_failed
         "lan_not_found" -> R.string.lan_not_found
         "not_iso" -> R.string.lan_only_iso
+        "image_already_exists" -> R.string.image_already_exists
         "insufficient_storage" -> R.string.insufficient_storage
         "empty_source" -> R.string.empty_source
         "size_mismatch" -> R.string.download_integrity_failed
@@ -1564,6 +1581,7 @@ private fun messageResource(code: String): Int = when (code) {
     "lan_connection_deleted" -> R.string.lan_connection_deleted
     "lan_password_not_saved" -> R.string.lan_password_not_saved
     "lan_import_started" -> R.string.lan_import_started
+    "image_already_exists" -> R.string.image_already_exists
     else -> R.string.operation_failed
 }
 

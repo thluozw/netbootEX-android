@@ -257,4 +257,5 @@
     <string name="lan_connection_deleted">Address removed</string>
     <string name="lan_password_not_saved">Address saved, but the password could not be stored on this device.</string>
     <string name="lan_import_started">LAN import started</string>
+    <string name="image_already_exists">This image is already in the library</string>
 </resources>
