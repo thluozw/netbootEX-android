@@ -1,9 +1,9 @@
 package com.thluozw.netbootEX.data
 
-/** One bootable entry the PXE menu offers to a PC. */
-/** Where the iSCSI targets live; Windows install media can only boot through them. */
+/** Where the iSCSI targets live, one target per library archive. */
 data class PxeIscsi(val host: String, val port: Int, val prefix: String)
 
+/** One bootable entry the PXE menu offers to a PC. */
 data class PxeMenuItem(
     val label: String,
     val displayName: String,
@@ -12,7 +12,8 @@ data class PxeMenuItem(
     val archive: String = "",
     /** Extracted wimboot files live under /wimboot/<id>/ inside the PXE root. */
     val wimbootId: String = "",
-    val ready: Boolean = true,
+    /** False until the Windows setup files have been extracted from the ISO. */
+    val wimbootReady: Boolean = true,
 )
 
 /**
@@ -21,7 +22,7 @@ data class PxeMenuItem(
  */
 object PxeMenu {
     const val ServerVariable = "server"
-    private const val NameHttpSuffix = "_http"
+    private const val IscsiSuffix = "_iscsi"
 
     fun build(server: String, items: List<PxeMenuItem>, customScript: String, iscsi: PxeIscsi? = null): String {
         val build = StringBuilder()
@@ -37,17 +38,16 @@ object PxeMenu {
         if (items.isNotEmpty()) {
             build.append("item --gap -- Images\n")
             items.forEach { item ->
-                val suffix = when {
-                    !item.ready -> " [not prepared]"
-                    item.windows -> " [windows/iscsi]"
-                    else -> " [iso]"
+                if (!item.windows) {
+                    build.append("item ").append(item.label).append(' ')
+                        .append(item.displayName).append(" [iso]").append('\n')
+                    return@forEach
                 }
-                build.append("item ").append(item.label).append(' ')
-                    .append(item.displayName).append(suffix).append('\n')
-                if (item.windows && item.ready) {
-                    // HTTP sanboot needs no target name, so it is the fallback worth trying.
-                    build.append("item ").append(item.label).append(NameHttpSuffix).append(' ')
-                        .append(item.displayName).append(" [windows/http]").append('\n')
+                val hint = if (item.wimbootReady) " [windows/wimboot]" else " [windows/wimboot 未解包]"
+                build.append("item ").append(item.label).append(' ').append(item.displayName).append(hint).append('\n')
+                if (iscsi != null) {
+                    build.append("item ").append(item.label).append(IscsiSuffix).append(' ')
+                        .append(item.displayName).append(" [windows/iscsi]").append('\n')
                 }
             }
         }
@@ -55,19 +55,17 @@ object PxeMenu {
             build.append("item --gap -- Custom\n")
             build.append("item custom Custom iPXE script\n")
         }
-        val default = items.firstOrNull { it.ready }?.label ?: "custom"
+        val default = items.firstOrNull()?.label ?: "custom"
         build.append("choose --default ").append(default).append(" --timeout 60000 selected\n")
         build.append("goto \${selected}\n")
-        items.filter { it.ready }.forEach { item ->
+        items.forEach { item ->
             build.append(':').append(item.label).append('\n')
-            if (item.windows && iscsi != null) {
-                // Windows setup only ever sees an installation medium through a block device.
-                appendIscsi(build, item, iscsi)
-                build.append(':').append(item.label).append(NameHttpSuffix).append('\n')
-                build.append("sanboot \${").append(ServerVariable).append("}/iso/")
-                    .append(item.archive).append(" || goto failed\n")
-            } else if (item.windows) {
-                appendWimboot(build, item)
+            if (item.windows) {
+                appendWindows(build, item)
+                if (iscsi != null) {
+                    build.append(':').append(item.label).append(IscsiSuffix).append('\n')
+                    appendIscsi(build, item, iscsi)
+                }
             } else {
                 build.append("sanboot \${").append(ServerVariable).append("}/iso/")
                     .append(item.archive).append(" || goto failed\n")
@@ -85,19 +83,14 @@ object PxeMenu {
     }
 
     /**
-     * iPXE takes the iSCSI URI as an RFC 4173 root path split into exactly five parts:
-     * servername:protocol:port:lun:targetname. Anything shorter fails to parse before a single
-     * packet is sent, which is why the target IQN may hold colons but only as the last part.
+     * Windows setup boots from WinPE only; it still needs the installation medium. iVentoy
+     * solves exactly this by hooking the whole ISO as a SAN drive before wimboot loads boot.wim,
+     * so the same order is used here: attach the ISO, then boot WinPE from the extracted files.
      */
-    private fun appendIscsi(build: StringBuilder, item: PxeMenuItem, iscsi: PxeIscsi) {
-        val target = iscsi.prefix + ":" + item.wimbootId
-        build.append("sanboot iscsi:").append(iscsi.host)
-            .append(":6:").append(iscsi.port).append(":0:").append(target)
-            .append(" || goto failed\n")
-    }
-
-    private fun appendWimboot(build: StringBuilder, item: PxeMenuItem) {
+    private fun appendWindows(build: StringBuilder, item: PxeMenuItem) {
         val server = "\${" + ServerVariable + "}"
+        build.append("sanhook -d 0x80 ").append(server).append("/iso/")
+            .append(item.archive).append(" || goto failed\n")
         // wimboot ships per firmware; the PXE root holds wimboot.pcbios and wimboot.efi.
         build.append("kernel ").append(server).append("/wimboot.\${platform} || goto failed\n")
         val files = listOf(
@@ -112,5 +105,16 @@ object PxeMenu {
                 .append(" || goto failed\n")
         }
         build.append("boot || goto failed\n")
+    }
+
+    /**
+     * iPXE takes the iSCSI URI as an RFC 4173 root path split into exactly five parts:
+     * servername:protocol:port:lun:targetname.
+     */
+    private fun appendIscsi(build: StringBuilder, item: PxeMenuItem, iscsi: PxeIscsi) {
+        val target = iscsi.prefix + ":" + item.wimbootId
+        build.append("sanboot iscsi:").append(iscsi.host)
+            .append(":6:").append(iscsi.port).append(":0:").append(target)
+            .append(" || goto failed\n")
     }
 }

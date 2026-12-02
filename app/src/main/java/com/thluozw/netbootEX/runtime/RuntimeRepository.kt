@@ -420,7 +420,7 @@ class RuntimeRepository @Inject constructor(
                 windows = windows,
                 archive = archive.name,
                 wimbootId = asset.id,
-                ready = true,
+                wimbootReady = !windows || wimboot.isPrepared(asset.id),
             )
         }
         val server = "http://$advertiseAddress:$httpPort"
