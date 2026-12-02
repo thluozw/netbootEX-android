@@ -113,6 +113,7 @@ class RuntimeRepository @Inject constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val operationMutex = Mutex()
     private var multicastLock: WifiManager.MulticastLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
     // Driver imports must not hold up PXE controls.
     private val mediaMutex = Mutex()
     private val eventsSincePrune = AtomicInteger()
@@ -159,6 +160,18 @@ class RuntimeRepository @Inject constructor(
         multicastLock = context.getSystemService(WifiManager::class.java)
             ?.createMulticastLock("netboot:pxe")?.apply { setReferenceCounted(false) }
         multicastLock?.acquire()
+        // Wi-Fi power save adds ~70 ms per round trip, which collapses SMB reads to ~1 MiB/s;
+        // the PC pulls an install image over exactly that path, so keep the radio awake.
+        wifiLock = context.getSystemService(WifiManager::class.java)?.let { manager ->
+            // BuildConfig already owns the "Build" name in this file, so qualify the SDK level.
+            val mode = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+            } else {
+                @Suppress("DEPRECATION")
+                WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            }
+            manager.createWifiLock(mode, "netboot:pxe").apply { setReferenceCounted(false); acquire() }
+        }
         try {
             broker.startNetwork(json.encodeToString(profile.toCoreConfig(mode, root, adapter)))
         } catch (cancelled: CancellationException) {
@@ -322,6 +335,8 @@ class RuntimeRepository @Inject constructor(
     private fun releaseMulticastLock() {
         multicastLock?.let { if (it.isHeld) it.release() }
         multicastLock = null
+        wifiLock?.let { if (it.isHeld) it.release() }
+        wifiLock = null
     }
 
     /** Preserve broker error codes for the UI and full failure details for logs. */
@@ -381,6 +396,8 @@ class RuntimeRepository @Inject constructor(
             subnetMask = adapter.subnetMask,
         ) else null
         val libraryRoot = File(context.filesDir, "iso").apply { mkdirs() }
+        // The SMB share hands the same read-only media to WinPE, which has no HTTP client.
+        val smbRoot = File(context.filesDir, "smbshare").apply { mkdirs() }
         return CoreConfig(
             listenIp = listenAddress,
             advertiseIp = advertiseAddress,
@@ -389,6 +406,10 @@ class RuntimeRepository @Inject constructor(
             libraryRoot = libraryRoot.canonicalPath,
             httpPort = httpPort,
             iscsiPort = CoreIscsiPort,
+            smbPort = CoreSmbPort,
+            smbRoot = smbRoot.canonicalPath,
+            smbShare = CoreSmbShare,
+            smbCredits = CoreSmbCredits,
             bootFile = bootFile,
             ipxeScript = buildMenu(libraryRoot),
             maxTransfers = 16,
@@ -439,6 +460,9 @@ class RuntimeRepository @Inject constructor(
 
         /** Must match the Go core defaults: port 3260 and the same IQN prefix. */
         private const val CoreIscsiPort = 3260
+        private const val CoreSmbPort = 445
+        private const val CoreSmbShare = "iso"
+        private const val CoreSmbCredits = 1024
         private const val CoreIscsiPrefix = "iqn.2025-12.io.thluozw.netbootex"
 
         private val KnownCodes = setOf(
@@ -469,6 +493,10 @@ private data class CoreConfig(
     val libraryRoot: String,
     val httpPort: Int,
     val iscsiPort: Int,
+    val smbPort: Int,
+    val smbRoot: String,
+    val smbShare: String,
+    val smbCredits: Int,
     val bootFile: String,
     val ipxeScript: String,
     val maxTransfers: Int,

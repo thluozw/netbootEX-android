@@ -19,6 +19,8 @@ const (
 	DefaultIscsiPort = 3260
 	// IscsiIQNPrefix names the targets this core publishes, one per library archive.
 	IscsiIQNPrefix = "iqn.2025-12.io.thluozw.netbootex"
+	// DefaultSmbPort is the only port WinPE's "net use" will dial.
+	DefaultSmbPort = 445
 )
 
 // scriptNames are served from config.ipxeScript instead of the device root.
@@ -41,6 +43,10 @@ type config struct {
 	LibraryRoot  string     `json:"libraryRoot"`
 	HTTPPort     int        `json:"httpPort"`
 	IscsiPort    int        `json:"iscsiPort"`
+	SmbPort      int        `json:"smbPort"`
+	SmbRoot      string     `json:"smbRoot"`
+	SmbShare     string     `json:"smbShare"`
+	SmbCredits   int        `json:"smbCredits"`
 	BootFile     string     `json:"bootFile"`
 	IPXEScript   string     `json:"ipxeScript"`
 	MaxTransfers int        `json:"maxTransfers"`
@@ -113,6 +119,33 @@ func parseConfig(raw string) (config, error) {
 	}
 	if cfg.IscsiPort < 1024 || cfg.IscsiPort > 65535 {
 		return cfg, errors.New("iscsiPort must be between 1024 and 65535")
+	}
+	if cfg.SmbPort == 0 {
+		cfg.SmbPort = DefaultSmbPort
+	}
+	// 445 is itself privileged, so only the usable range matters here.
+	if cfg.SmbPort < 1 || cfg.SmbPort > 65535 {
+		return cfg, errors.New("smbPort must be between 1 and 65535")
+	}
+	if cfg.SmbRoot != "" {
+		absSmb, err := filepath.Abs(cfg.SmbRoot)
+		if err != nil {
+			return cfg, fmt.Errorf("resolve smb root: %w", err)
+		}
+		smbInfo, err := os.Stat(absSmb)
+		if err != nil {
+			return cfg, fmt.Errorf("inspect smb root: %w", err)
+		}
+		if !smbInfo.IsDir() {
+			return cfg, errors.New("smbRoot must be a directory")
+		}
+		cfg.SmbRoot = absSmb
+	}
+	if cfg.SmbCredits == 0 {
+		cfg.SmbCredits = DefaultSMBCredits
+	}
+	if cfg.SmbCredits < 1 || cfg.SmbCredits > 65535 {
+		return cfg, errors.New("smbCredits must be between 1 and 65535")
 	}
 	if cfg.MaxTransfers == 0 {
 		cfg.MaxTransfers = 16

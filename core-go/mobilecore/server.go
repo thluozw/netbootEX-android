@@ -21,6 +21,7 @@ type server struct {
 	udp       []net.PacketConn
 	leases    *leasePool
 	iscsi     *iscsiServer
+	smb       *smbServer
 }
 
 func newServer(cfg config, listener Listener) *server {
@@ -60,6 +61,16 @@ func (s *server) start() error {
 			s.sink.emit("warning", "iscsi", "iscsi_failed", map[string]string{"error": iscsiErr.Error()})
 		} else {
 			s.iscsi = iscsi
+		}
+	}
+	// The SMB share carries the Windows installation tree for WinPE; losing it must not
+	// take DHCP/TFTP/HTTP down with it.
+	if s.cfg.SmbRoot != "" {
+		if smb, smbErr := newSMBServer(smbAddress(s.cfg.ListenIP, s.cfg.SmbPort), s.cfg.SmbRoot, s.cfg.SmbShare, uint32(s.cfg.SmbCredits)); smbErr != nil {
+			s.sink.emit("warning", "smb", "smb_failed", map[string]string{"error": smbErr.Error()})
+		} else {
+			smb.start()
+			s.smb = smb
 		}
 	}
 	s.startedAt = time.Now()
@@ -112,6 +123,9 @@ func (s *server) stop(timeout time.Duration) error {
 	}
 	if s.iscsi != nil {
 		s.iscsi.close()
+	}
+	if s.smb != nil {
+		s.smb.close()
 	}
 	s.closeListeners()
 	done := make(chan struct{})
