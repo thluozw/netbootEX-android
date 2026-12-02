@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -44,15 +45,35 @@ func serveTFTP(ctx context.Context, conn net.PacketConn, cfg config, sink *event
 			}
 			continue
 		}
+		// An upload session runs on this same socket, so its data and ack packets reach this
+		// loop too. Treating them as new requests would answer with ERROR and abort the client.
+		if n >= 2 {
+			if opcode := binary.BigEndian.Uint16(buffer[:2]); opcode == tftpData || opcode == tftpAck {
+				if uploads.deliver(client, buffer[:n]) {
+					continue
+				}
+			}
+		}
 		request, err := parseTFTPRequest(buffer[:n])
 		if err != nil {
 			sink.emit("warning", "tftp", "request_rejected", map[string]string{"client": client.String(), "reason": "invalid_request"})
 			sendTFTPError(conn, client, 4, "invalid request")
 			continue
 		}
+		// WinPE reports its provisioning log this way; only the logs directory is writable.
 		if request.opcode == tftpWRQ {
-			sink.emit("warning", "tftp", "request_rejected", map[string]string{"client": client.String(), "path": request.name, "reason": "write_disabled"})
-			sendTFTPError(conn, client, 2, "write requests are disabled")
+			select {
+			case semaphore <- struct{}{}:
+				transfers.Add(1)
+				go func() {
+					defer transfers.Done()
+					defer func() { <-semaphore }()
+					receiveTFTPLog(ctx, conn, cfg, sink, client, request)
+				}()
+			default:
+				sink.emit("warning", "tftp", "request_rejected", map[string]string{"client": client.String(), "path": request.name, "reason": "server_busy"})
+				sendTFTPError(conn, client, 0, "server busy")
+			}
 			continue
 		}
 		select {
@@ -347,4 +368,199 @@ func sendTFTPError(conn net.PacketConn, client net.Addr, code uint16, message st
 	packet = append(packet, []byte(message)...)
 	packet = append(packet, 0)
 	_, _ = conn.WriteTo(packet, client)
+}
+
+// sendTFTPPacket writes one datagram to the client with a deadline so a vanished peer cannot
+// block the receive loop.
+func sendTFTPPacket(conn net.PacketConn, client net.Addr, packet []byte) error {
+	_ = conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
+	_, err := conn.WriteTo(packet, client)
+	return err
+}
+
+// tftpLogLimit bounds what a client may push into the writable directory.
+const tftpLogLimit = 1 << 20
+
+// receiveTFTPLog accepts a WRQ upload into <root>/logs. WinPE has no other way to report what
+// happened during provisioning, so this is the feedback channel used while bringing Windows
+// installation up.
+func receiveTFTPLog(ctx context.Context, conn net.PacketConn, cfg config, sink *eventSink, client net.Addr, request tftpRequest) {
+	name, err := safeLogName(request.name)
+	if err != nil {
+		sink.emit("warning", "tftp", "request_rejected", map[string]string{"client": client.String(), "path": request.name, "reason": "invalid_log_name"})
+		return
+	}
+	directory := filepath.Join(cfg.Root, "logs")
+	if err := os.MkdirAll(directory, 0o755); err != nil {
+		sink.emit("warning", "tftp", "request_rejected", map[string]string{"client": client.String(), "path": request.name, "reason": "log_dir_unavailable"})
+		return
+	}
+	file, err := os.OpenFile(filepath.Join(directory, name), os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		sink.emit("warning", "tftp", "request_rejected", map[string]string{"client": client.String(), "path": request.name, "reason": "log_file_unavailable"})
+		return
+	}
+	defer file.Close()
+	session := uploads.register(client)
+	defer uploads.unregister(client)
+	tftpDebug.Debug("tftp wrq", "client", client.String(), "name", name, "options", len(request.options))
+
+	blockSize := 512
+	options := make(map[string]string)
+	if value := request.options["blksize"]; value != "" {
+		if parsed := negotiatedBlockSize(value); parsed > 0 {
+			blockSize = parsed
+			options["blksize"] = strconv.Itoa(blockSize)
+		}
+	}
+	if value, ok := request.options["tsize"]; ok {
+		// The upload size is only a hint here; echoing it keeps Microsoft's client happy.
+		options["tsize"] = value
+	}
+	if len(options) > 0 {
+		if err := sendTFTPPacket(conn, client, buildOACK(options)); err != nil {
+			return
+		}
+	} else if err := sendTFTPPacket(conn, client, []byte{0, tftpAck, 0, 0}); err != nil {
+		return
+	}
+
+	expected := uint16(1)
+	written := int64(0)
+	for {
+		if err := ctx.Err(); err != nil {
+			return
+		}
+		var packet []byte
+		select {
+		case packet = <-session.packets:
+		case <-time.After(5 * time.Second):
+			tftpDebug.Debug("tftp wrq timeout", "client", client.String(), "written", written)
+			sink.emit("warning", "tftp", "transfer_failed", map[string]string{"client": client.String(), "path": name, "reason": "ack_timeout"})
+			return
+		case <-ctx.Done():
+			return
+		}
+		n := len(packet)
+		if n < 4 {
+			continue
+		}
+		opcode := binary.BigEndian.Uint16(packet[:2])
+		if opcode == tftpError {
+			sink.emit("warning", "tftp", "transfer_peer_stopped", map[string]string{"client": client.String(), "path": name, "reason": "peer_error"})
+			return
+		}
+		if opcode != tftpData {
+			continue
+		}
+		block := binary.BigEndian.Uint16(packet[2:4])
+		if block != expected {
+			_ = sendTFTPPacket(conn, client, []byte{0, tftpAck, byte(expected >> 8), byte(expected)})
+			continue
+		}
+		payload := packet[4:n]
+		if written+int64(len(payload)) > tftpLogLimit {
+			sendTFTPError(conn, client, 3, "log too large")
+			return
+		}
+		if _, err := file.Write(payload); err != nil {
+			return
+		}
+		written += int64(len(payload))
+		expected++
+		if err := sendTFTPPacket(conn, client, []byte{0, tftpAck, byte(block >> 8), byte(block)}); err != nil {
+			return
+		}
+		if len(payload) < blockSize {
+			sink.emit("info", "tftp", "log_received", map[string]string{"client": client.String(), "path": name, "bytes": strconv.FormatInt(written, 10)})
+			return
+		}
+	}
+}
+
+// uploadRegistry owns the single reader of the shared socket: packets of an upload session are
+// handed to that session instead of being answered as new requests.
+type uploadRegistry struct {
+	mutex    sync.Mutex
+	sessions map[string]*uploadSession
+}
+
+type uploadSession struct {
+	packets chan []byte
+}
+
+var uploads = &uploadRegistry{sessions: make(map[string]*uploadSession)}
+
+func hostOf(address net.Addr) string {
+	host, _, err := net.SplitHostPort(address.String())
+	if err != nil {
+		return address.String()
+	}
+	return host
+}
+
+func (r *uploadRegistry) register(address net.Addr) *uploadSession {
+	r.mutex.Lock()
+	defer r.mutex.Unlock()
+	session := &uploadSession{packets: make(chan []byte, 64)}
+	r.sessions[hostOf(address)] = session
+	return session
+}
+
+func (r *uploadRegistry) unregister(address net.Addr) {
+	r.mutex.Lock()
+	defer r.mutex.Unlock()
+	delete(r.sessions, hostOf(address))
+}
+
+// deliver hands a packet to the session of that peer and reports whether it was consumed.
+func (r *uploadRegistry) deliver(address net.Addr, packet []byte) bool {
+	r.mutex.Lock()
+	session := r.sessions[hostOf(address)]
+	r.mutex.Unlock()
+	if session == nil {
+		return false
+	}
+	copyOfPacket := append([]byte(nil), packet...)
+	select {
+	case session.packets <- copyOfPacket:
+		return true
+	default:
+		return true
+	}
+}
+
+// tftpDebug traces the write path; WinPE reports its provisioning log this way and a silent
+// failure there costs a whole reboot to notice.
+var tftpDebug = smbDebug.With("proto", "tftp")
+
+// sameHost compares peers by address only, ignoring the port.
+func sameHost(from, client net.Addr) bool {
+	fromHost, _, err := net.SplitHostPort(from.String())
+	if err != nil {
+		return false
+	}
+	clientHost, _, err := net.SplitHostPort(client.String())
+	if err != nil {
+		return false
+	}
+	return fromHost == clientHost
+}
+
+// safeLogName keeps uploads inside the logs directory: no separators, no traversal, known
+// suffixes only.
+func safeLogName(name string) (string, error) {
+	if name == "" || len(name) > 64 || strings.Contains(name, "..") {
+		return "", errors.New("invalid log name")
+	}
+	if !strings.HasSuffix(name, ".log") && !strings.HasSuffix(name, ".txt") {
+		return "", errors.New("invalid log name")
+	}
+	for _, r := range name {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '-' || r == '_' {
+			continue
+		}
+		return "", errors.New("invalid log name")
+	}
+	return name, nil
 }
