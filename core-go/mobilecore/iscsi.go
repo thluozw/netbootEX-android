@@ -254,6 +254,10 @@ func serveISCSICommand(conn net.Conn, bhs []byte, volume *iscsiVolume, commandSe
 		binary.BigEndian.PutUint64(data[0:8], uint64(volume.blocks-1))
 		binary.BigEndian.PutUint32(data[8:12], iscsiBlockSize)
 		return commandSequence + 1, writeISCSIDataIn(conn, bhs, data, commandSequence)
+	case 0xa0: // REPORT LUNS: a single LUN, numbered zero
+		data := make([]byte, 16)
+		binary.BigEndian.PutUint32(data[0:4], 16)
+		return commandSequence + 1, writeISCSIDataIn(conn, bhs, data, commandSequence)
 	case 0x1a, 0x5a: // MODE SENSE(6)/(10): report no mode pages
 		data := make([]byte, 4)
 		data[0] = 3
@@ -452,8 +456,9 @@ func writeISCSIDataInChunk(conn net.Conn, request []byte, payload []byte, comman
 	bhs := make([]byte, 48)
 	bhs[0] = iscsiOpDataIn
 	if last {
-		bhs[1] = 0x80 | 0x01 // F: final, S: status present
-		bhs[3] = iscsiGood
+		// F only: iPXE completes the task from the separate SCSI Response PDU, and a status
+		// bit here would make that response look like a duplicate for a finished task.
+		bhs[1] = 0x80
 	}
 	bhs[2] = 0x80
 	copy(bhs[8:16], request[8:16])

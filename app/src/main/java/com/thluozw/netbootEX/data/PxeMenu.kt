@@ -56,7 +56,7 @@ object PxeMenu {
             build.append(':').append(item.label).append('\n')
             if (item.windows && iscsi != null) {
                 // Windows setup only ever sees an installation medium through a block device.
-                appendIscsiProbe(build, item, iscsi)
+                appendIscsi(build, item, iscsi)
             } else if (item.windows) {
                 appendWimboot(build, item)
             } else {
@@ -76,32 +76,15 @@ object PxeMenu {
     }
 
     /**
-     * iPXE splits an iSCSI URI's root path on the last colon, so the target name (an IQN that
-     * itself contains colons) and the LUN have to be tried in a known order. Each variant is
-     * one line; the first that opens the SAN device boots and the rest never run.
+     * iPXE takes the iSCSI URI as an RFC 4173 root path split into exactly five parts:
+     * servername:protocol:port:lun:targetname. Anything shorter fails to parse before a single
+     * packet is sent, which is why the target IQN may hold colons but only as the last part.
      */
-    private fun appendIscsiProbe(build: StringBuilder, item: PxeMenuItem, iscsi: PxeIscsi) {
+    private fun appendIscsi(build: StringBuilder, item: PxeMenuItem, iscsi: PxeIscsi) {
         val target = iscsi.prefix + ":" + item.wimbootId
-        val prefix = "iscsi:" + iscsi.host + ":" + iscsi.port
-        val variants = listOf(
-            prefix + ":" + target + ":0",
-            prefix + ":" + target,
-            prefix + "::" + target + ":0",
-            prefix + "::" + target,
-            prefix + ":" + item.wimbootId + ":0",
-        )
-        // sanboot never returns once the SAN device boots, so a plain || chain per label is
-        // enough: the first variant that opens the device leaves this script for good.
-        variants.forEachIndexed { index, uri ->
-            if (index > 0) {
-                build.append(':').append(item.label).append("_try").append(index + 1).append('\n')
-            }
-            if (index > 0) {
-                build.append("echo Trying iSCSI form ").append(index + 1).append('\n')
-            }
-            val next = if (index == variants.lastIndex) "failed" else item.label + "_try" + (index + 2)
-            build.append("sanboot ").append(uri).append(" || goto ").append(next).append('\n')
-        }
+        build.append("sanboot iscsi:").append(iscsi.host)
+            .append(":6:").append(iscsi.port).append(":0:").append(target)
+            .append(" || goto failed\n")
     }
 
     private fun appendWimboot(build: StringBuilder, item: PxeMenuItem) {

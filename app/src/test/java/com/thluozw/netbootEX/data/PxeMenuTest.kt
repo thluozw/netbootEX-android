@@ -31,6 +31,13 @@ class PxeMenuTest {
     }
 
     @Test
+    fun `windows entries boot from the iscsi CD with an RFC 4173 root path`() {
+        val script = PxeMenu.build("http://host:8080", listOf(windows), "", PxeIscsi("192.168.8.5", 3260, "iqn.test:lib"))
+        assertTrue(
+            script.contains("sanboot iscsi:192.168.8.5:6:3260:0:iqn.test:lib:bbb || goto failed"),
+        )
+    }
+
     fun `windows entries chain wimboot with the extracted setup files`() {
         val script = PxeMenu.build("http://host:8080", listOf(windows), "")
         assertTrue(script.contains("kernel \${server}/wimboot.\${platform}"))
