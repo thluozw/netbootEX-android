@@ -115,6 +115,10 @@ func newISCSIServer(address, library, prefix string) (*iscsiServer, error) {
 	return server, nil
 }
 
+// iscsiDebug traces initiator sessions; Windows fixes its own problems only after the log
+// shows which SCSI command or login stage it failed on.
+var iscsiDebug = smbDebug.With("proto", "iscsi")
+
 func (s *iscsiServer) accept() {
 	defer s.waitGroup.Done()
 	for {
@@ -122,6 +126,7 @@ func (s *iscsiServer) accept() {
 		if err != nil {
 			return
 		}
+		iscsiDebug.Debug("iscsi accept", "remote", conn.RemoteAddr().String())
 		s.mutex.Lock()
 		if _, closed := s.conns[conn]; !closed {
 			s.conns[conn] = struct{}{}
@@ -279,6 +284,9 @@ func serveISCSICommand(conn net.Conn, bhs []byte, volume *iscsiVolume, commandSe
 		}
 		return commandSequence + 1, writeISCSIScsiResponse(conn, bhs, iscsiGood, nil, commandSequence)
 	default:
+		// Windows sends MMC commands this target does not implement; logging the opcode keeps
+		// the gap visible instead of surfacing as "disc not readable".
+		iscsiDebug.Debug("iscsi unsupported scsi", "opcode", fmt.Sprintf("%#x", cdb[0]), "cdb", fmt.Sprintf("%x", cdb))
 		return commandSequence + 1, writeISCSIScsiResponse(conn, bhs, iscsiCheckCondition, iscsiInvalidOpcode, commandSequence)
 	}
 }

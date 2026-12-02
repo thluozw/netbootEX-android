@@ -73,6 +73,8 @@ func newSMBServer(address, root, share string, credits uint32) (*smbServer, erro
 		smbserver.WithShares(vfs.NewDiskShare(share, readOnlyBackend{inner: backend})),
 		// A fixed guest credential keeps the exchange conventional (challenge, then success),
 		// which is what both Windows and the test client require.
+		// Windows refuses this session format (it abandons after the first NTLMSSP round), so the
+		// share currently serves Linux and test SMB clients; WinPE installs use the iSCSI media.
 		smbserver.WithAuth(ntlmssp.NewServer(guestPasswordLookup{password: SmbGuestPassword}, "NETBOOTEX")),
 		smbserver.WithMaxCredits(credits),
 		smbserver.WithLogger(smbDebug),
