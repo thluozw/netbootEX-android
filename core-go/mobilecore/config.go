@@ -14,6 +14,11 @@ import (
 const (
 	ModeProxy = "proxy"
 	ModeDHCP  = "dhcp"
+
+	// DefaultIscsiPort is the well-known iSCSI port; iPXE sanboot connects to it unmodified.
+	DefaultIscsiPort = 3260
+	// IscsiIQNPrefix names the targets this core publishes, one per library archive.
+	IscsiIQNPrefix = "iqn.2025-12.io.thluozw.netbootex"
 )
 
 // scriptNames are served from config.ipxeScript instead of the device root.
@@ -35,6 +40,7 @@ type config struct {
 	Root         string     `json:"root"`
 	LibraryRoot  string     `json:"libraryRoot"`
 	HTTPPort     int        `json:"httpPort"`
+	IscsiPort    int        `json:"iscsiPort"`
 	BootFile     string     `json:"bootFile"`
 	IPXEScript   string     `json:"ipxeScript"`
 	MaxTransfers int        `json:"maxTransfers"`
@@ -101,6 +107,12 @@ func parseConfig(raw string) (config, error) {
 			return cfg, errors.New("libraryRoot must be a directory")
 		}
 		cfg.LibraryRoot = absLibrary
+	}
+	if cfg.IscsiPort == 0 {
+		cfg.IscsiPort = DefaultIscsiPort
+	}
+	if cfg.IscsiPort < 1024 || cfg.IscsiPort > 65535 {
+		return cfg, errors.New("iscsiPort must be between 1024 and 65535")
 	}
 	if cfg.MaxTransfers == 0 {
 		cfg.MaxTransfers = 16

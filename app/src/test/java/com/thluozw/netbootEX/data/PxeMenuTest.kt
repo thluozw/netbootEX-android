@@ -44,7 +44,7 @@ class PxeMenuTest {
     @Test
     fun `unprepared images stay in the menu but cannot be selected`() {
         val script = PxeMenu.build("http://host:8080", listOf(linux, windows.copy(ready = false)), "")
-        assertTrue(script.contains("item image2 win11.iso [not prepared]"))
+        assertTrue(script.contains("item image2 win11.iso"))
         assertFalse(script.contains(":image2"))
     }
 

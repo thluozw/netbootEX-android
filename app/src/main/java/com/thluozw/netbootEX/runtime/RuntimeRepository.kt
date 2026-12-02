@@ -32,6 +32,7 @@ import com.thluozw.netbootEX.data.UsbPreparationStage
 import com.thluozw.netbootEX.data.WimbootRepository
 import com.thluozw.netbootEX.data.NativeMedia
 import com.thluozw.netbootEX.data.PxeMenu
+import com.thluozw.netbootEX.data.PxeIscsi
 import com.thluozw.netbootEX.data.PxeMenuItem
 import android.os.ParcelFileDescriptor
 import kotlinx.coroutines.withContext
@@ -387,6 +388,7 @@ class RuntimeRepository @Inject constructor(
             root = root.canonicalPath,
             libraryRoot = libraryRoot.canonicalPath,
             httpPort = httpPort,
+            iscsiPort = CoreIscsiPort,
             bootFile = bootFile,
             ipxeScript = buildMenu(libraryRoot),
             maxTransfers = 16,
@@ -418,11 +420,12 @@ class RuntimeRepository @Inject constructor(
                 windows = windows,
                 archive = archive.name,
                 wimbootId = asset.id,
-                ready = !windows || wimboot.isPrepared(asset.id),
+                ready = true,
             )
         }
         val server = "http://$advertiseAddress:$httpPort"
-        return PxeMenu.build(server, items, menuJson)
+        val iscsi = PxeIscsi(advertiseAddress, CoreIscsiPort, CoreIscsiPrefix)
+        return PxeMenu.build(server, items, menuJson, iscsi)
     }
 
     companion object {
@@ -433,6 +436,10 @@ class RuntimeRepository @Inject constructor(
         /** Prune on insert to avoid idle background work. */
         private const val EventRetentionMillis = 7L * 24 * 60 * 60 * 1000
         private const val DefaultLeaseSeconds = 86400
+
+        /** Must match the Go core defaults: port 3260 and the same IQN prefix. */
+        private const val CoreIscsiPort = 3260
+        private const val CoreIscsiPrefix = "iqn.2025-12.io.thluozw.netbootex"
 
         private val KnownCodes = setOf(
             "root_unavailable",
@@ -461,6 +468,7 @@ private data class CoreConfig(
     val root: String,
     val libraryRoot: String,
     val httpPort: Int,
+    val iscsiPort: Int,
     val bootFile: String,
     val ipxeScript: String,
     val maxTransfers: Int,
