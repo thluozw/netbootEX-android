@@ -2,6 +2,7 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.io.File
 import java.util.Properties
 import netboot.build.BuildGoAarTask
+import netboot.build.BuildWinMountTask
 import netboot.build.VerifyGoAarTask
 
 plugins {
@@ -186,6 +187,27 @@ val verifyGoAar = tasks.register<VerifyGoAarTask>("verifyGoAar") {
     requiredAbis.set(netbootAbis)
     // Emulator ABIs must be explicitly requested.
     forbiddenAbis.set(emulatorAbis.filterNot(netbootAbis::contains))
+}
+
+// The WinPE helper ships as an asset: the app serves it to the target machine, which is what
+// prepares the installation media inside Windows PE.
+val buildWinMount = tasks.register<BuildWinMountTask>("buildWinMount") {
+    group = "build"
+    description = "Cross-compiles the WinPE media helper (windows/amd64) into an APK asset"
+    sourceDirectory.set(layout.projectDirectory.dir("../core-go"))
+    goModFile.set(layout.projectDirectory.file("../core-go/go.mod"))
+    goSumFile.set(layout.projectDirectory.file("../core-go/go.sum"))
+    assetDirectory.set(layout.buildDirectory.dir("generated/winpeAssets"))
+    executablePath.set(goExecutable)
+    inheritedPath.set(
+        providers.environmentVariable("Path").orElse(providers.environmentVariable("PATH")).orElse(""),
+    )
+}
+
+androidComponents {
+    onVariants { variant ->
+        variant.sources.assets?.addGeneratedSourceDirectory(buildWinMount, BuildWinMountTask::assetDirectory)
+    }
 }
 
 tasks.named("preBuild") {
