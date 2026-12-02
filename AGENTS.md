@@ -260,6 +260,24 @@ USB 清理不依赖 Go 停止成功。强制终止进程或内核异常不保证
 - 解包产物只写应用私有目录，写入前校验目标目录属于 PXE 根；单个镜像解包失败必须回落到
   "该镜像暂不可网络启动"，不得让 PXE 整体启动失败。
 
+### 5.6.1 Windows 安装介质（WinPE 注入）
+
+Windows 安装盘启动进 WinPE 后，Setup 仍需要安装介质。这里的做法**不用 SMB、iSCSI 或第三方
+驱动**：把媒体工具注入 boot.wim，由它在 PE 内自己准备介质。
+
+- 解包 boot.wim 之后、networkBoot 之内执行注入：WinPeMedia 调 NativeMedia.injectWim
+  （native wimlib 的 wimlib_update_image）把三个文件写进 boot.wim 的**每个映像**：
+  \netboot\winmount.exe（assets 里的交叉编译产物）、\netboot\startnet.cmd
+  （内嵌 http://<advertiseAddress>:<httpPort> 与镜像名）、\Windows\System32\winpeshl.ini（启动器）。
+- winmount.exe（core-go/winmount）在 PE 内：按 ISO 大小在**没有任何分区**的空盘上建 NTFS
+  暂存分区（有分区的盘一律拒绝，绝不碰用户盘）→ HTTP 流式下载 ISO → 用 Windows 自带 VirtDisk
+  （OpenVirtualDisk + AttachVirtualDisk，必须带 ATTACH_VIRTUAL_DISK_FLAG_PERMANENT_LIFETIME，
+  否则进程退出即卸载、Setup 报找不到介质）→ 挂成光驱 → 启动 X:\setup.exe。
+- 注入地址变化时必须重建（以 netboot/server.txt 记录），否则 PE 会去下载旧地址。
+- 该工具是**纯 Go、无 cgo**，由 BuildWinMountTask 在构建期交叉编译进 assets，
+  不预置任何微软二进制。
+
+
 
 ## 6. 开发流程与门禁
 
