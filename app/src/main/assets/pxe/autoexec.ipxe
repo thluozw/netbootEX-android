@@ -3,7 +3,7 @@ isset ${net0/ip} || dhcp || goto failed
 set menu-timeout 600000
 # Official iPXE BIOS builds do not include HTTPS.
 set mirror-protocol https
-iseq ${platform} pcbios && set mirror-protocol http ||
+iseq ${platform} pcbios && set mirror-protocol http || set mirror-protocol https
 set public-mirror ${mirror-protocol}://mirrors.cernet.edu.cn
 
 set debian-mirror-host mirrors.cernet.edu.cn
@@ -133,7 +133,7 @@ sleep 5
 shell
 
 :exit
-iseq ${platform} efi && exit ||
+iseq ${platform} efi && exit || goto local_boot_failed
 sanboot --no-describe --drive 0x80 || goto local_boot_failed
 
 :local_boot_failed

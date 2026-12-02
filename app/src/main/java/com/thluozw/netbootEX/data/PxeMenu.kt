@@ -21,6 +21,7 @@ data class PxeMenuItem(
  */
 object PxeMenu {
     const val ServerVariable = "server"
+    private const val NameHttpSuffix = "_http"
 
     fun build(server: String, items: List<PxeMenuItem>, customScript: String, iscsi: PxeIscsi? = null): String {
         val build = StringBuilder()
@@ -43,6 +44,11 @@ object PxeMenu {
                 }
                 build.append("item ").append(item.label).append(' ')
                     .append(item.displayName).append(suffix).append('\n')
+                if (item.windows && item.ready) {
+                    // HTTP sanboot needs no target name, so it is the fallback worth trying.
+                    build.append("item ").append(item.label).append(NameHttpSuffix).append(' ')
+                        .append(item.displayName).append(" [windows/http]").append('\n')
+                }
             }
         }
         if (customScript.isNotBlank()) {
@@ -57,6 +63,9 @@ object PxeMenu {
             if (item.windows && iscsi != null) {
                 // Windows setup only ever sees an installation medium through a block device.
                 appendIscsi(build, item, iscsi)
+                build.append(':').append(item.label).append(NameHttpSuffix).append('\n')
+                build.append("sanboot \${").append(ServerVariable).append("}/iso/")
+                    .append(item.archive).append(" || goto failed\n")
             } else if (item.windows) {
                 appendWimboot(build, item)
             } else {
