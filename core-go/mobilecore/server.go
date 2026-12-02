@@ -68,8 +68,9 @@ func (s *server) start() error {
 	if s.cfg.SmbRoot != "" {
 		if smb, smbErr := newSMBServer(smbAddress(s.cfg.ListenIP, s.cfg.SmbPort), s.cfg.SmbRoot, s.cfg.SmbShare, uint32(s.cfg.SmbCredits)); smbErr != nil {
 			s.sink.emit("warning", "smb", "smb_failed", map[string]string{"error": smbErr.Error()})
+		} else if startErr := smb.start(); startErr != nil {
+			s.sink.emit("warning", "smb", "smb_failed", map[string]string{"error": startErr.Error()})
 		} else {
-			smb.start()
 			s.smb = smb
 		}
 	}
