@@ -89,5 +89,6 @@ internal object NativeMedia {
     external fun volumeLabel(input: Int): String?
     external fun isWindows(input: Int): Boolean
     external fun extractFiles(input: Int, destination: String, paths: Array<String>): Boolean
+    external fun injectWim(wimPath: String, sources: Array<String>, targets: Array<String>)
     external fun buildWindows(input: Int, output: Int, directory: String, progress: MediaProgress, driverPaths: Array<String> = emptyArray(), driverSizes: LongArray = longArrayOf())
 }

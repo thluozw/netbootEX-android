@@ -32,7 +32,6 @@ import com.thluozw.netbootEX.data.UsbPreparationStage
 import com.thluozw.netbootEX.data.WimbootRepository
 import com.thluozw.netbootEX.data.NativeMedia
 import com.thluozw.netbootEX.data.PxeMenu
-import com.thluozw.netbootEX.data.PxeIscsi
 import com.thluozw.netbootEX.data.PxeMenuItem
 import android.os.ParcelFileDescriptor
 import kotlinx.coroutines.withContext
@@ -405,7 +404,6 @@ class RuntimeRepository @Inject constructor(
             root = root.canonicalPath,
             libraryRoot = libraryRoot.canonicalPath,
             httpPort = httpPort,
-            iscsiPort = CoreIscsiPort,
             smbPort = CoreSmbPort,
             smbRoot = smbRoot.canonicalPath,
             smbShare = CoreSmbShare,
@@ -445,8 +443,7 @@ class RuntimeRepository @Inject constructor(
             )
         }
         val server = "http://$advertiseAddress:$httpPort"
-        val iscsi = PxeIscsi(advertiseAddress, CoreIscsiPort, CoreIscsiPrefix)
-        return PxeMenu.build(server, items, menuJson, iscsi)
+        return PxeMenu.build(server, items, menuJson)
     }
 
     companion object {
@@ -458,12 +455,10 @@ class RuntimeRepository @Inject constructor(
         private const val EventRetentionMillis = 7L * 24 * 60 * 60 * 1000
         private const val DefaultLeaseSeconds = 86400
 
-        /** Must match the Go core defaults: port 3260 and the same IQN prefix. */
-        private const val CoreIscsiPort = 3260
+        /** Must match the Go core defaults. */
         private const val CoreSmbPort = 445
         private const val CoreSmbShare = "iso"
         private const val CoreSmbCredits = 1024
-        private const val CoreIscsiPrefix = "iqn.2025-12.io.thluozw.netbootex"
 
         private val KnownCodes = setOf(
             "root_unavailable",
@@ -492,7 +487,6 @@ private data class CoreConfig(
     val root: String,
     val libraryRoot: String,
     val httpPort: Int,
-    val iscsiPort: Int,
     val smbPort: Int,
     val smbRoot: String,
     val smbShare: String,

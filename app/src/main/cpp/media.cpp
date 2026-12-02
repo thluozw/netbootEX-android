@@ -467,6 +467,57 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_thluozw_netbootEX_data_NativeMedi
     }
 }
 
+// Writes files into every image of a WIM. WinPE ignores startnet.cmd/winpeshl.ini from outside
+// its own image, so the media helper and its launcher have to become part of boot.wim.
+extern "C" JNIEXPORT void JNICALL Java_com_thluozw_netbootEX_data_NativeMedia_injectWim(JNIEnv* env, jobject, jstring wimPath, jobjectArray sources, jobjectArray targets) {
+    const char* path = env->GetStringUTFChars(wimPath, nullptr);
+    if (!path) return;
+    std::vector<std::string> files;
+    std::vector<std::string> destinations;
+    try {
+        checkWim(wimlib_global_init(0));
+        const jsize count = env->GetArrayLength(sources);
+        require(count > 0 && env->GetArrayLength(targets) == count, "media_invalid_iso");
+        for (jsize i = 0; i < count; ++i) {
+            auto source = static_cast<jstring>(env->GetObjectArrayElement(sources, i));
+            auto target = static_cast<jstring>(env->GetObjectArrayElement(targets, i));
+            const char* sourceText = env->GetStringUTFChars(source, nullptr);
+            const char* targetText = env->GetStringUTFChars(target, nullptr);
+            require(sourceText != nullptr && targetText != nullptr, "media_memory_failed");
+            files.emplace_back(sourceText);
+            destinations.emplace_back(targetText);
+            env->ReleaseStringUTFChars(source, sourceText);
+            env->ReleaseStringUTFChars(target, targetText);
+            env->DeleteLocalRef(source);
+            env->DeleteLocalRef(target);
+        }
+        WIMStruct* opened = nullptr;
+        checkWim(wimlib_open_wim(path, 0, &opened));
+        std::unique_ptr<WIMStruct, decltype(&wimlib_free)> wim(opened, wimlib_free);
+        wimlib_wim_info info{};
+        checkWim(wimlib_get_wim_info(wim.get(), &info));
+        const auto images = static_cast<int>(info.image_count);
+        require(images > 0, "media_invalid_iso");
+        std::vector<wimlib_update_command> commands(count);
+        for (jsize i = 0; i < count; ++i) {
+            commands[i].op = WIMLIB_UPDATE_OP_ADD;
+            commands[i].add.fs_source_path = files[i].data();
+            commands[i].add.wim_target_path = destinations[i].data();
+            commands[i].add.config_file = nullptr;
+            commands[i].add.add_flags = 0;
+        }
+        for (int image = 1; image <= images; ++image) {
+            checkWim(wimlib_update_image(wim.get(), image, commands.data(), commands.size(), 0));
+        }
+        checkWim(wimlib_overwrite(wim.get(), 0, 0));
+    } catch (const std::exception& e) {
+        env->ReleaseStringUTFChars(wimPath, path);
+        fail(env, e.what());
+        return;
+    }
+    env->ReleaseStringUTFChars(wimPath, path);
+}
+
 #ifdef NETBOOT_MEDIA_TESTING
 // Debug-only threshold injection exercises real WIM splitting without multi-GB CI fixtures.
 extern "C" JNIEXPORT void JNICALL Java_com_thluozw_netbootEX_data_NativeMediaTest_buildWithSmallLimit(JNIEnv* env, jobject, jint input, jint output, jstring directory, jobject callback) {

@@ -268,7 +268,9 @@ class MainViewModel @Inject constructor(
                 ),
             )
         }
-        if (wimbootRepository.prepareIfWindows(assetId)) mutableMessages.emit("network_boot_prepared")
+        val profile = database.bootProfileDao().find(DefaultProfileId) ?: error("network_interface_changed")
+        val server = "http://${profile.advertiseAddress}:${profile.httpPort}"
+        if (wimbootRepository.prepareIfWindows(assetId, server)) mutableMessages.emit("network_boot_prepared")
         RuntimeService.startNetwork(context, DefaultProfileId)
         mutableMessages.emit("network_boot_started")
     }

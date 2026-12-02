@@ -20,7 +20,6 @@ type server struct {
 	httpLn    net.Listener
 	udp       []net.PacketConn
 	leases    *leasePool
-	iscsi     *iscsiServer
 	smb       *smbServer
 }
 
@@ -55,14 +54,6 @@ func (s *server) start() error {
 		s.udp = append(s.udp, conn)
 	}
 
-	// iSCSI only matters when a library exists; failure must not stop DHCP/TFTP/HTTP.
-	if s.cfg.LibraryRoot != "" {
-		if iscsi, iscsiErr := newISCSIServer(net.JoinHostPort(s.cfg.ListenIP, fmt.Sprint(s.cfg.IscsiPort)), s.cfg.LibraryRoot, IscsiIQNPrefix); iscsiErr != nil {
-			s.sink.emit("warning", "iscsi", "iscsi_failed", map[string]string{"error": iscsiErr.Error()})
-		} else {
-			s.iscsi = iscsi
-		}
-	}
 	// The SMB share carries the Windows installation tree for WinPE; losing it must not
 	// take DHCP/TFTP/HTTP down with it.
 	if s.cfg.SmbRoot != "" {
@@ -121,9 +112,6 @@ func (s *server) stop(timeout time.Duration) error {
 	if s.http != nil {
 		// Explicit stop also ends active boot downloads.
 		closeErr = s.http.Close()
-	}
-	if s.iscsi != nil {
-		s.iscsi.close()
 	}
 	if s.smb != nil {
 		s.smb.close()
